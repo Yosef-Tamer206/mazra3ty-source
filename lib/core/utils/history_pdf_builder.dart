@@ -6,22 +6,17 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../domain/entities/activity_record_entity.dart';
 import '../../domain/entities/farm_entity.dart';
-import '../constants/app_constants.dart';
 import '../constants/app_strings.dart';
+import 'date_utils.dart';
 
 /// Pure PDF builder for the history export (no Flutter / platform deps).
 class HistoryPdfBuilder {
   static final NumberFormat _numFmt = NumberFormat('#,##0', 'en');
 
-  /// The same characters the screens show, in the order the screens end up
-  /// drawing them. Flutter reorders the numeric groups of an Arabic-Indic date
-  /// right to left, so the app turns "2026/12/08 05:41 ص" into 08/12/2026 on
-  /// screen. The pdf package keeps the groups in the order it is handed, so the
-  /// export asks for that order directly instead of relying on the reorder.
-  static final DateFormat _dateFmt =
-      DateFormat('dd/MM/yyyy hh:mm a', AppConstants.defaultLocale);
-
-  static String _date(DateTime d) => _dateFmt.format(d);
+  /// Exactly the string the screens format, so the export and the app print
+  /// the same date, in the same order, with the day-period marker in the same
+  /// place. Verified side by side against a screen render of the same record.
+  static String _date(DateTime d) => AppDateUtils.formatDateTime(d);
   static final NumberFormat _weightFmt = NumberFormat('#,##0.######', 'en');
 
   /// Money as a whole value with thousands separators. Cut to whole pounds (not
