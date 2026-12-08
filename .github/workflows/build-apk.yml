@@ -1,0 +1,59 @@
+name: build-apk
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: CI-only Gradle memory settings
+        # The project's own android/gradle.properties is tuned for a small
+        # machine and runs out of metaspace on a runner. Override here so the
+        # app source itself stays untouched.
+        run: |
+          python3 - <<'PY'
+          import re
+          p = 'android/gradle.properties'
+          s = open(p).read()
+          def setk(k, v):
+              global s
+              if re.search(r'(?m)^' + re.escape(k) + '=', s):
+                  s = re.sub(r'(?m)^' + re.escape(k) + '=.*$', k + '=' + v, s)
+              else:
+                  s = s + '\n' + k + '=' + v + '\n'
+          setk('org.gradle.jvmargs', '-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:ReservedCodeCacheSize=256m')
+          setk('org.gradle.workers.max', '4')
+          setk('org.gradle.parallel', 'true')
+          setk('kotlin.daemon.jvmargs', '-Xmx2048m')
+          open(p, 'w').write(s)
+          print(s)
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Preinstall NDK and CMake
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          echo "sdk=$SDK"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" "cmake;3.22.1" 2>&1 | tail -5
+          ls "$SDK/ndk"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.2
+          channel: stable
+          cache: true
+      - run: flutter --version
+      - run: flutter pub get
+      - run: flutter build apk --release --target-platform android-arm64
+      - name: Show output
+        run: ls -l build/app/outputs/flutter-apk/ && sha256sum build/app/outputs/flutter-apk/app-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
