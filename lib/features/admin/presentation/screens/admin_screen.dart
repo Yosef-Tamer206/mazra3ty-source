@@ -291,9 +291,49 @@ class _AdminScreenState extends State<AdminScreen> {
     }
   }
 
+  /// Deletes an account, but only after making sure its farms survive.
+  ///
+  /// For every farm this account owns that has other members, the farm is
+  /// handed to the oldest other member first, so the farm and its records stay
+  /// alive. A farm where this account is the only member dies with it, and the
+  /// dialog says so before the admin can confirm.
   Future<void> _deleteAccount(Map<String, dynamic> account) async {
     final id = account['id'] as String;
     final label = _label(account);
+    final farms = (account['farms'] as List?) ?? const [];
+
+    final handover = <String, String>{};
+    final transferLines = <String>[];
+    final soloLines = <String>[];
+    final unknownLines = <String>[];
+
+    for (final f in farms) {
+      final farm = f as Map;
+      final farmId = farm['farmId'] as String?;
+      if (farmId == null) continue;
+      final farmName = ((farm['farmName'] as String?) ?? '').trim();
+      final isOwner = farm['role'] == 'owner';
+
+      List<Map<String, dynamic>> members;
+      try {
+        members = await _remote.adminFarmMembers(farmId);
+      } catch (_) {
+        unknownLines.add(farmName);
+        continue;
+      }
+
+      final others =
+          members.where((m) => m['user_id'] != id).toList(growable: false);
+      if (others.isEmpty) {
+        soloLines.add(farmName);
+      } else if (isOwner) {
+        final successor = others.first;
+        handover[farmId] = successor['user_id'] as String;
+        transferLines.add('$farmName -> ${_memberLabel(successor)}');
+      }
+    }
+
+    if (!mounted) return;
     final confirmed = await AppDialog.show<bool>(
       context: context,
       title: AppStrings.adminDeleteConfirmTitle,
@@ -306,6 +346,36 @@ class _AdminScreenState extends State<AdminScreen> {
           Text('$label\n${account['email'] ?? ''}'),
           const SizedBox(height: AppSizes.p8),
           Text(AppStrings.adminDeleteConfirmMsg),
+          if (transferLines.isNotEmpty) ...[
+            const SizedBox(height: AppSizes.p12),
+            for (final line in transferLines)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSizes.p4),
+                child: Text('هتتنقل مزرعة $line مع سجلاتها.'),
+              ),
+          ],
+          if (soloLines.isNotEmpty) ...[
+            const SizedBox(height: AppSizes.p12),
+            for (final name in soloLines)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSizes.p4),
+                child: Text(
+                  'مزرعة $name الحساب هو العضو الوحيد فيها، فهتتمسح مع الحساب وكل سجلاتها ومش هينفع ترجع.',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+          ],
+          if (unknownLines.isNotEmpty) ...[
+            const SizedBox(height: AppSizes.p12),
+            for (final name in unknownLines)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSizes.p4),
+                child: Text('مقدرتش أقرأ أعضاء مزرعة $name، فهيتم التعامل معاها وقت الحذف.'),
+              ),
+          ],
         ],
       ),
       actions: [
@@ -329,6 +399,12 @@ class _AdminScreenState extends State<AdminScreen> {
     );
     if (confirmed != true) return;
     try {
+      for (final entry in handover.entries) {
+        await _remote.adminTransferFarmOwner(
+          farmId: entry.key,
+          userId: entry.value,
+        );
+      }
       await _remote.adminDeleteAccount(id);
       if (!mounted) return;
       AppNotification.showSuccess(context, AppStrings.adminDeletedMsg);
@@ -337,6 +413,14 @@ class _AdminScreenState extends State<AdminScreen> {
       if (!mounted) return;
       AppNotification.showError(context, friendlyErrorMessage(e));
     }
+  }
+
+  String _memberLabel(Map<String, dynamic> member) {
+    final profile = member['profiles'] as Map?;
+    final name = ((profile?['display_name'] as String?) ?? '').trim();
+    if (name.isNotEmpty) return name;
+    final displayId = (profile?['display_id'] as num?)?.toInt();
+    return displayId == null ? '#' : '#$displayId';
   }
 
   Future<void> _signOut() async {
