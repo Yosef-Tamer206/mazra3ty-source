@@ -22,6 +22,7 @@ import '../../../../shared/widgets/app_button.dart';
 import '../../../../shared/widgets/app_card.dart';
 import '../../../../shared/widgets/app_dialog.dart';
 import '../../../../shared/widgets/app_empty_state.dart';
+import '../../../../shared/widgets/app_error_state.dart';
 import '../../../../shared/widgets/app_loading_indicator.dart';
 import '../../../../shared/widgets/app_notification.dart';
 import '../../../../shared/widgets/app_text_field.dart';
@@ -43,12 +44,10 @@ class _OutgoingsScreenState extends State<OutgoingsScreen> {
   final ScrollController _scrollController = ScrollController();
   Timer? _debounceTimer;
   String _loadedNote = '';
-  bool _isFabVisible = true;
 
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
     _loadOutgoings();
   }
 
@@ -56,17 +55,8 @@ class _OutgoingsScreenState extends State<OutgoingsScreen> {
   void dispose() {
     _debounceTimer?.cancel();
     _notesController.dispose();
-    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
-  }
-
-  void _onScroll() {
-    if (_scrollController.hasClients && _scrollController.position.pixels <= 0) {
-      if (!_isFabVisible) {
-        setState(() => _isFabVisible = true);
-      }
-    }
   }
 
   void _loadOutgoings() {
@@ -182,43 +172,9 @@ class _OutgoingsScreenState extends State<OutgoingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isKeyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
-    final bool showFab = _isFabVisible && !isKeyboardOpen;
-
     return Scaffold(
       resizeToAvoidBottomInset: true,
       appBar: AppCustomAppBar(title: AppStrings.outgoingsTitle, isRootTab: true),
-      floatingActionButton: AnimatedSlide(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeInOut,
-        offset: showFab ? Offset.zero : const Offset(0, 2),
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeInOut,
-          opacity: showFab ? 1.0 : 0.0,
-          child: AnimatedScale(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeInOut,
-            scale: showFab ? 1.0 : 0.8,
-            child: IgnorePointer(
-              ignoring: !showFab,
-              child: !AppPermissions.canEditFarm(context)
-                  ? const SizedBox.shrink()
-                  : FloatingActionButton.extended(
-                heroTag: 'outgoings_fab',
-                onPressed: () async {
-                  await Navigator.pushNamed(context, AppRoutes.addOutgoing);
-                  if (mounted) _loadOutgoings();
-                },
-                icon: const Icon(Icons.add_rounded),
-                label: Text(AppStrings.addOutgoing),
-                backgroundColor: AppColors.expense,
-                foregroundColor: Colors.white,
-              ),
-            ),
-          ),
-        ),
-      ),
       body: _buildBody(context),
     );
   }
@@ -249,58 +205,34 @@ class _OutgoingsScreenState extends State<OutgoingsScreen> {
         if (state is OutgoingsLoading) {
           return const Center(child: AppLoadingIndicator());
         }
-        if (state is OutgoingsLoaded && state.outgoings.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(AppSizes.p16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AppEmptyState(
-                    message: AppStrings.noOutgoings,
-                    icon: Icons.remove_circle_outline,
-                  ),
-                  const SizedBox(height: AppSizes.p16),
-                  _addOutgoingButton(context),
-                ],
-              ),
-            ),
+        if (state is OutgoingsError) {
+          return AppErrorState(
+            message: state.message,
+            onRetry: _loadOutgoings,
           );
         }
-        return NotificationListener<UserScrollNotification>(
-          onNotification: (notification) {
-            if (notification.direction == ScrollDirection.reverse) {
-              if (_isFabVisible &&
-                  notification.metrics.pixels > 20 &&
-                  notification.metrics.maxScrollExtent > 0) {
-                setState(() => _isFabVisible = false);
-              }
-            } else if (notification.direction == ScrollDirection.forward) {
-              if (!_isFabVisible) {
-                setState(() => _isFabVisible = true);
-              }
-            }
-            return false;
-          },
-          child: RefreshIndicator(
-            onRefresh: () async => _loadOutgoings(),
-            child: SingleChildScrollView(
-              controller: _scrollController,
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(
-                AppSizes.p16,
-                AppSizes.p16,
-                AppSizes.p16,
-                96.0,
-              ),
-              child: _buildOutgoingsList(context),
+        final loaded = state is OutgoingsLoaded ? state : null;
+        return RefreshIndicator(
+          onRefresh: () async => _loadOutgoings(),
+          child: SingleChildScrollView(
+            controller: _scrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(
+              AppSizes.p16,
+              AppSizes.p16,
+              AppSizes.p16,
+              96.0,
             ),
+            child: _buildContent(context, loaded),
           ),
         );
       },
     );
   }
 
+  /// One screen, two states. The add action, the total, the day note and the
+  /// account summary are always on screen; only the rows area swaps between
+  /// the table and the empty state, so an empty day can still take its note.
   Widget _buildTableHeader() {
     final c = context.appColors;
     return Container(
@@ -363,162 +295,173 @@ class _OutgoingsScreenState extends State<OutgoingsScreen> {
     );
   }
 
-  Widget _buildOutgoingsList(BuildContext context) {
-    return BlocBuilder<OutgoingsCubit, OutgoingsState>(
-      builder: (context, state) {
-        if (state is OutgoingsLoaded) {
-          final c = context.appColors;
-          if (_loadedNote != state.sessionNote) {
-            _loadedNote = state.sessionNote;
-            if (_notesController.text != state.sessionNote) {
-              _notesController.text = state.sessionNote;
-            }
-          }
+  Widget _buildContent(BuildContext context, OutgoingsLoaded? state) {
+    final items = state?.outgoings ?? const <OutgoingEntity>[];
+    final total = state?.totalOutgoings ?? 0.0;
+    final isEmpty = items.isEmpty;
+    final canEdit = AppPermissions.canEditFarm(context);
 
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    if (state != null && _loadedNote != state.sessionNote) {
+      _loadedNote = state.sessionNote;
+      if (_notesController.text != state.sessionNote) {
+        _notesController.text = state.sessionNote;
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!isEmpty) ...[
+          _addOutgoingButton(context),
+          const SizedBox(height: AppSizes.p12),
+          _buildTableHeader(),
+          const SizedBox(height: AppSizes.p12),
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: items.length,
+            separatorBuilder: (context, index) =>
+                const SizedBox(height: AppSizes.p12),
+            itemBuilder: (context, index) =>
+                _buildOutgoingRow(context, items[index]),
+          ),
+        ] else
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSizes.p24),
+            child: AppEmptyState(
+              message: AppStrings.noOutgoings,
+              icon: Icons.remove_circle_outline,
+              buttonText: canEdit ? AppStrings.addOutgoing : null,
+              onAction: canEdit ? () => _openAddOutgoing(context) : null,
+            ),
+          ),
+        const SizedBox(height: AppSizes.p20),
+        _buildTotalCard(total),
+        _buildSessionNotesField(context),
+        const SizedBox(height: AppSizes.p16),
+        _buildSummaryButton(context),
+      ],
+    );
+  }
+
+  Future<void> _openAddOutgoing(BuildContext context) async {
+    await Navigator.pushNamed(context, AppRoutes.addOutgoing);
+    if (mounted) _loadOutgoings();
+  }
+
+  Widget _buildOutgoingRow(BuildContext context, OutgoingEntity item) {
+    final c = context.appColors;
+    return AppCard(
+      padding: const EdgeInsets.all(AppSizes.p12),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              item.title,
+              style: AppTextStyles.titleMedium.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              _addOutgoingButton(context),
-              const SizedBox(height: AppSizes.p12),
-              _buildTableHeader(),
-              const SizedBox(height: AppSizes.p12),
-              ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: state.outgoings.length,
-                separatorBuilder: (context, index) =>
-                    const SizedBox(height: AppSizes.p12),
-                itemBuilder: (context, index) {
-                  final item = state.outgoings[index];
-                  return AppCard(
-                    padding: const EdgeInsets.all(AppSizes.p12),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            item.title,
-                            style: AppTextStyles.titleMedium.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              AppFormatters.formatCurrency(item.amount),
-                              style: AppTextStyles.titleMedium.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: c.expense,
-                              ),
-                            ),
-                            if (AppPermissions.canModifyRecord(
-                                context, item.createdBy)) ...[
-                              const SizedBox(width: AppSizes.p12),
-                              IconButton(
-                                style: IconButton.styleFrom(
-                                  backgroundColor: c.primaryContainer,
-                                  foregroundColor: c.primary,
-                                  padding: const EdgeInsets.all(AppSizes.p8),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                icon: const Icon(Icons.edit_rounded, size: 18),
-                                onPressed: () =>
-                                    _showEditOutgoingDialog(context, item),
-                              ),
-                              const SizedBox(width: AppSizes.p8),
-                              IconButton(
-                                style: IconButton.styleFrom(
-                                  backgroundColor: c.expenseContainer,
-                                  foregroundColor: c.expense,
-                                  padding: const EdgeInsets.all(AppSizes.p8),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                icon: const Icon(
-                                  Icons.delete_outline_rounded,
-                                  size: 18,
-                                ),
-                                onPressed: () => _confirmDelete(context, item),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: AppSizes.p20),
-              Container(
-                padding: const EdgeInsets.all(AppSizes.p16),
-                decoration: BoxDecoration(
-                  color: c.expenseContainer,
-                  borderRadius: BorderRadius.circular(AppSizes.r12),
-                  border: Border.all(color: c.expense.withValues(alpha: 0.3)),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.remove_circle, color: c.expense),
-                        const SizedBox(width: AppSizes.p8),
-                        Text(
-                          AppStrings.totalOutgoings,
-                          style: AppTextStyles.titleMedium.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: c.expense,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      AppFormatters.formatCurrency(state.totalOutgoings),
-                      style: AppTextStyles.headlineMedium.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: c.expense,
-                      ),
-                    ),
-                  ],
+              Text(
+                AppFormatters.formatCurrency(item.amount),
+                style: AppTextStyles.titleMedium.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: c.expense,
                 ),
               ),
-              _buildSessionNotesField(context),
-              const SizedBox(height: AppSizes.p16),
-              AppButton(
-                text: AppStrings.addOutgoing,
-                icon: Icons.add,
-                onPressed: () async {
-                  await Navigator.pushNamed(context, AppRoutes.addOutgoing);
-                  if (mounted) _loadOutgoings();
-                },
-              ),
-              const SizedBox(height: AppSizes.p12),
-              OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.pushNamed(context, AppRoutes.accountSummary);
-                },
-                icon: const Icon(Icons.assessment_outlined),
-                label: Text(AppStrings.accountSummary),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(
-                    double.infinity,
-                    AppSizes.buttonHeight,
+              if (AppPermissions.canModifyRecord(context, item.createdBy)) ...[
+                const SizedBox(width: AppSizes.p12),
+                IconButton(
+                  style: IconButton.styleFrom(
+                    backgroundColor: c.primaryContainer,
+                    foregroundColor: c.primary,
+                    padding: const EdgeInsets.all(AppSizes.p8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  side: BorderSide(color: c.primary),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppSizes.r12),
+                  icon: const Icon(Icons.edit_rounded, size: 18),
+                  onPressed: () => _showEditOutgoingDialog(context, item),
+                ),
+                const SizedBox(width: AppSizes.p8),
+                IconButton(
+                  style: IconButton.styleFrom(
+                    backgroundColor: c.expenseContainer,
+                    foregroundColor: c.expense,
+                    padding: const EdgeInsets.all(AppSizes.p8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  onPressed: () => _confirmDelete(context, item),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTotalCard(double total) {
+    final c = context.appColors;
+    return Container(
+      padding: const EdgeInsets.all(AppSizes.p16),
+      decoration: BoxDecoration(
+        color: c.expenseContainer,
+        borderRadius: BorderRadius.circular(AppSizes.r12),
+        border: Border.all(color: c.expense.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.remove_circle, color: c.expense),
+              const SizedBox(width: AppSizes.p8),
+              Text(
+                AppStrings.totalOutgoings,
+                style: AppTextStyles.titleMedium.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: c.expense,
                 ),
               ),
             ],
-          );
-        }
+          ),
+          Text(
+            AppFormatters.formatCurrency(total),
+            style: AppTextStyles.headlineMedium.copyWith(
+              fontWeight: FontWeight.bold,
+              color: c.expense,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-        return const SizedBox.shrink();
+  Widget _buildSummaryButton(BuildContext context) {
+    final c = context.appColors;
+    return OutlinedButton.icon(
+      onPressed: () {
+        Navigator.pushNamed(context, AppRoutes.accountSummary);
       },
+      icon: const Icon(Icons.assessment_outlined),
+      label: Text(AppStrings.accountSummary),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(
+          double.infinity,
+          AppSizes.buttonHeight,
+        ),
+        side: BorderSide(color: c.primary),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSizes.r12),
+        ),
+      ),
     );
   }
 }
