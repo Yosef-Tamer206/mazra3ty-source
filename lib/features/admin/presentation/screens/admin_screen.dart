@@ -306,6 +306,7 @@ class _AdminScreenState extends State<AdminScreen> {
     final handoverFarmNames = <String, String>{};
     final transferLines = <String>[];
     final soloLines = <String>[];
+    final soloFarms = <String, String>{};
     final unknownLines = <String>[];
 
     for (final f in farms) {
@@ -327,12 +328,75 @@ class _AdminScreenState extends State<AdminScreen> {
           members.where((m) => m['user_id'] != id).toList(growable: false);
       if (others.isEmpty) {
         soloLines.add(farmName);
+        soloFarms[farmName] = farmId;
       } else if (isOwner) {
         final successor = others.first;
         handover[farmId] = successor['user_id'] as String;
         handoverFarmNames[farmId] = farmName;
         transferLines.add('$farmName -> ${_memberLabel(successor)}');
       }
+    }
+
+    // A farm with no other member cannot be handed over, and the database
+    // refuses to delete the account while it still owns one. So the farm and
+    // everything in it go first, as its own deliberate step, with the copy
+    // saying exactly what is lost.
+    if (soloFarms.isNotEmpty) {
+      if (!mounted) return;
+      final names = soloFarms.keys.join('، ');
+      final wipe = await AppDialog.show<bool>(
+        context: context,
+        title: 'مسح المزرعة الأول',
+        icon: Icons.warning_amber_rounded,
+        iconColor: Theme.of(context).colorScheme.error,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'مزرعة $names مفيش فيها عضو تاني، فالحساب مش هينفع يتمسح وهي موجودة.',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: AppSizes.p8),
+            Text(
+              'لو كملت، المزرعة وكل سجلاتها (التحصيل والخوارج والسجل) هتتمسح نهائيًا، وبعدها الحساب هيتحذف. مش هينفع ترجع.',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ),
+        actions: [
+          Expanded(
+            child: TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(AppStrings.adminCancel),
+            ),
+          ),
+          const SizedBox(width: AppSizes.p8),
+          Expanded(
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+              ),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('مسح المزرعة'),
+            ),
+          ),
+        ],
+      );
+      if (wipe != true) return;
+      for (final entry in soloFarms.entries) {
+        try {
+          await _remote.adminDeleteFarm(entry.value);
+        } catch (e) {
+          if (!mounted) return;
+          AppNotification.showError(
+            context,
+            'مزرعة ${entry.key} مااتمسحتش (${friendlyErrorMessage(e)})، فالحساب مااتمسحش.',
+          );
+          return;
+        }
+      }
+      soloLines.clear();
     }
 
     if (!mounted) return;
