@@ -308,33 +308,34 @@ class _OutgoingsScreenState extends State<OutgoingsScreen> {
       }
     }
 
+    // An empty day shows only the add action: no total, no note, no summary.
+    if (isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSizes.p24),
+        child: AppEmptyState(
+          message: AppStrings.noOutgoings,
+          icon: Icons.remove_circle_outline,
+          buttonText: canEdit ? AppStrings.addOutgoing : null,
+          onAction: canEdit ? () => _openAddOutgoing(context) : null,
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (!isEmpty) ...[
-          _addOutgoingButton(context),
-          const SizedBox(height: AppSizes.p12),
-          _buildTableHeader(),
-          const SizedBox(height: AppSizes.p12),
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: items.length,
-            separatorBuilder: (context, index) =>
-                const SizedBox(height: AppSizes.p12),
-            itemBuilder: (context, index) =>
-                _buildOutgoingRow(context, items[index]),
-          ),
-        ] else
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppSizes.p24),
-            child: AppEmptyState(
-              message: AppStrings.noOutgoings,
-              icon: Icons.remove_circle_outline,
-              buttonText: canEdit ? AppStrings.addOutgoing : null,
-              onAction: canEdit ? () => _openAddOutgoing(context) : null,
-            ),
-          ),
+        _addOutgoingButton(context),
+        const SizedBox(height: AppSizes.p12),
+        _buildTableHeader(),
+        const SizedBox(height: AppSizes.p12),
+        ListView.separated(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: items.length,
+          separatorBuilder: (context, index) =>
+              const SizedBox(height: AppSizes.p12),
+          itemBuilder: (context, index) => _buildOutgoingRow(context, items[index]),
+        ),
         const SizedBox(height: AppSizes.p20),
         _buildTotalCard(total),
         _buildSessionNotesField(context),
