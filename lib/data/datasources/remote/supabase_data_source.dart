@@ -404,6 +404,22 @@ class SupabaseDataSource {
     }).toList();
   }
 
+  /// Members of one farm, oldest membership first, with join time and name.
+  /// The admin console uses that order to pick who takes a farm over when an
+  /// owner account is deleted.
+  Future<List<Map<String, dynamic>>> adminFarmMembers(String farmId) async {
+    final rows = await _c
+        .from('farm_members')
+        .select(
+          'user_id, role, created_at, ',
+        )
+        .eq('farm_id', farmId)
+        .order('created_at', ascending: true);
+    return (rows as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList(growable: false);
+  }
+
   Future<void> addMemberByUserId({
     required String farmId,
     required String userId,
