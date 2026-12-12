@@ -303,6 +303,7 @@ class _AdminScreenState extends State<AdminScreen> {
     final farms = (account['farms'] as List?) ?? const [];
 
     final handover = <String, String>{};
+    final handoverFarmNames = <String, String>{};
     final transferLines = <String>[];
     final soloLines = <String>[];
     final unknownLines = <String>[];
@@ -329,6 +330,7 @@ class _AdminScreenState extends State<AdminScreen> {
       } else if (isOwner) {
         final successor = others.first;
         handover[farmId] = successor['user_id'] as String;
+        handoverFarmNames[farmId] = farmName;
         transferLines.add('$farmName -> ${_memberLabel(successor)}');
       }
     }
@@ -398,13 +400,37 @@ class _AdminScreenState extends State<AdminScreen> {
       ],
     );
     if (confirmed != true) return;
-    try {
-      for (final entry in handover.entries) {
+
+    for (final entry in handover.entries) {
+      final farmName = handoverFarmNames[entry.key] ?? '';
+      try {
         await _remote.adminTransferFarmOwner(
           farmId: entry.key,
           userId: entry.value,
         );
+        final after = await _remote.adminFarmMembers(entry.key);
+        final handedOver = after.any(
+          (m) => m['user_id'] == entry.value && m['role'] == 'owner',
+        );
+        if (!handedOver) {
+          if (!mounted) return;
+          AppNotification.showError(
+            context,
+            'مزرعة $farmName مااتنقلتش، فالحساب مااتمسحش. جرّب تاني.',
+          );
+          return;
+        }
+      } catch (e) {
+        if (!mounted) return;
+        AppNotification.showError(
+          context,
+          'مزرعة $farmName مااتنقلتش (${friendlyErrorMessage(e)})، فالحساب مااتمسحش.',
+        );
+        return;
       }
+    }
+
+    try {
       await _remote.adminDeleteAccount(id);
       if (!mounted) return;
       AppNotification.showSuccess(context, AppStrings.adminDeletedMsg);
