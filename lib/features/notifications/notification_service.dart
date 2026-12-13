@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+
+import '../../auth/cubit/auth_cubit.dart';
+import '../../core/di/injection_container.dart' as di;
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -18,6 +21,7 @@ class NotificationService {
   static bool _ready = false;
   static String? _token;
   static StreamSubscription<AuthState>? _authSub;
+  static RealtimeChannel? _accessChannel;
 
   static Future<void> init() async {
     try {
@@ -30,6 +34,19 @@ class NotificationService {
         ),
       );
       _ready = true;
+      // A push that lands while the app is open draws no system notification,
+      // so show it in-app instead of dropping it silently.
+      FirebaseMessaging.onMessage.listen((m) {
+        final n = m.notification;
+        final text = [
+          if (n?.title != null) n!.title!,
+          if (n?.body != null) n!.body!,
+        ].join('\n');
+        if (text.isEmpty) return;
+        messengerKey.currentState?.showSnackBar(
+          SnackBar(content: Text(text), duration: const Duration(seconds: 6)),
+        );
+      });
       FirebaseMessaging.instance.onTokenRefresh.listen((t) {
         _token = t;
         _register();
@@ -55,6 +72,7 @@ class NotificationService {
       await FirebaseMessaging.instance.requestPermission();
       _token = await FirebaseMessaging.instance.getToken();
       await _register();
+      await _watchAccess();
     } catch (e) {
       _fail('setup', e);
     }
@@ -71,6 +89,76 @@ class NotificationService {
     } catch (e) {
       _fail('register', e);
     }
+  }
+
+  /// Signs the phone out the moment this account is suspended, blocked or
+  /// removed, instead of waiting for the next cold start.
+  static Future<void> _watchAccess() async {
+    final client = Supabase.instance.client;
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) return;
+    try {
+      await _accessChannel?.unsubscribe();
+      _accessChannel = client
+          .channel('access-watch-$uid')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'account_access',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: uid,
+            ),
+            callback: (_) => _checkAccess(),
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'blocked_users',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: uid,
+            ),
+            callback: (_) => _checkAccess(),
+          )
+          .subscribe();
+    } catch (e) {
+      debugPrint('access watch failed: $e');
+    }
+  }
+
+  static Future<void> _checkAccess() async {
+    final client = Supabase.instance.client;
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) return;
+    var revoked = false;
+    try {
+      final blocked = await client
+          .from('blocked_users')
+          .select('user_id')
+          .eq('user_id', uid)
+          .limit(1);
+      revoked = (blocked as List).isNotEmpty;
+      if (!revoked) {
+        final row = await client
+            .from('account_access')
+            .select('status')
+            .eq('user_id', uid)
+            .maybeSingle();
+        final status = (row?['status'] as String?) ?? 'approved';
+        revoked = status != 'approved';
+      }
+    } catch (_) {
+      return;
+    }
+    if (!revoked) return;
+    await unregister();
+    await di.sl<AuthCubit>().signOut();
+    messengerKey.currentState?.showSnackBar(
+      const SnackBar(content: Text('تم إيقاف حسابك.')),
+    );
   }
 
   /// Records the failure and shows it once, so a broken push setup is never
