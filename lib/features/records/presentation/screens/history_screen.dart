@@ -311,143 +311,116 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ],
             ),
           ),
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: currentRecords.length,
-            separatorBuilder: (context, index) =>
-                const SizedBox(height: AppSizes.p12),
-            itemBuilder: (context, index) {
-              final record = currentRecords[index];
-              final isPositive = record.financialImpact >= 0;
-              final isEdited = record.isEdited ||
-                  (record.transactionSnapshot?['isEdited'] as bool? ?? false);
-
-              final snap = record.transactionSnapshot;
-              final double totalAmount =
-                  (snap?['totalAmount'] as num?)?.toDouble() ??
-                      record.financialImpact;
-              final double receivedAmount =
-                  (snap?['receivedAmount'] as num?)?.toDouble() ?? 0.0;
-              final balance = snap != null && snap.containsKey('totalAmount')
-                  ? AppFormatters.calculateBalanceStatus(
-                      totalAmount, receivedAmount)
-                  : null;
-              final bool isSettled = balance?.isSettled ?? false;
-
-              return AppCard(
-                onTap: () {
-                  Navigator.pushNamed(
-                    context,
-                    AppRoutes.historyDetails,
-                    arguments: record,
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(AppSizes.r16),
+              border: Border.all(color: c.border),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSizes.p12),
+              child: ListView.separated(
+                primary: false,
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: currentRecords.length,
+                separatorBuilder: (context, index) => Divider(
+                  height: 1,
+                  thickness: 1,
+                  color: c.border,
+                ),
+                itemBuilder: (context, index) {
+                  final record = currentRecords[index];
+                  final amount = record.financialImpact;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(AppSizes.r12),
+                    onTap: () => Navigator.pushNamed(
+                      context,
+                      AppRoutes.historyDetails,
+                      arguments: record,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: AppSizes.p12),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final metadata = Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                record.title,
+                                style: AppTextStyles.titleMedium.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              if (record.createdByName.isNotEmpty) ...[
+                                const SizedBox(height: AppSizes.p2),
+                                Text(
+                                  '${AppStrings.addedBy}: ${record.createdByName}',
+                                  style: AppTextStyles.bodySmall.copyWith(
+                                    color: c.textMuted,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: AppSizes.p4),
+                              Text(
+                                AppDateUtils.formatDateTime(record.createdAt),
+                                style: AppTextStyles.bodySmall.copyWith(
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                            ],
+                          );
+                          final amountColor = amount >= 0 ? c.income : c.expense;
+                          final pill = Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSizes.p8,
+                              vertical: AppSizes.p4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: amountColor.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(AppSizes.r8),
+                            ),
+                            child: Text(
+                              AppFormatters.formatCurrency(amount),
+                              textDirection: TextDirection.ltr,
+                              style: AppTextStyles.titleMedium.copyWith(
+                                color: amountColor,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          );
+                          if (constraints.maxWidth < 210 ||
+                              MediaQuery.textScalerOf(context).scale(16) > 22) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                metadata,
+                                const SizedBox(height: AppSizes.p8),
+                                pill,
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(child: metadata),
+                              const SizedBox(width: AppSizes.p8),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: constraints.maxWidth * 0.45,
+                                ),
+                                child: pill,
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
                   );
                 },
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(AppSizes.p8),
-                      decoration: BoxDecoration(
-                        color: record.operationType == OperationType.dailySettlement
-                            ? c.primaryContainer
-                            : (isPositive ? c.income : c.expense)
-                                .withValues(alpha: 0.12),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        record.operationType == OperationType.dailySettlement
-                            ? Icons.assignment_outlined
-                            : (isPositive
-                                ? Icons.arrow_upward_rounded
-                                : Icons.arrow_downward_rounded),
-                        color: record.operationType == OperationType.dailySettlement
-                            ? c.primary
-                            : (isPositive ? c.income : c.expense),
-                      ),
-                    ),
-                    const SizedBox(width: AppSizes.p12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            record.title,
-                            style: AppTextStyles.titleMedium.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: AppSizes.p4),
-                          Text(
-                            AppDateUtils.formatDateTime(record.createdAt),
-                            style: AppTextStyles.bodyMedium.copyWith(
-                              color: c.textSecondary,
-                            ),
-                          ),
-                          if (record.createdByName.isNotEmpty) ...[
-                            const SizedBox(height: AppSizes.p2),
-                            Text(
-                              '${AppStrings.addedBy}: ${record.createdByName}',
-                              style: AppTextStyles.bodySmall.copyWith(
-                                color: c.textMuted,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Row(
-                          children: [
-                            if (isSettled) ...[
-                              const SizedBox(width: AppSizes.p8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSizes.p8,
-                                  vertical: AppSizes.p2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: c.primaryContainer,
-                                  borderRadius: BorderRadius.circular(
-                                    AppSizes.r4,
-                                  ),
-                                  border: Border.all(
-                                    color: c.income,
-                                    width: 0.8,
-                                  ),
-                                ),
-                                child: Text(
-                                  AppStrings.settledBadge,
-                                  style: AppTextStyles.bodySmall.copyWith(
-                                    color: c.income,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                            ],
-                            if (isEdited) ...[
-                              const SizedBox(width: AppSizes.p8),
-                              EditedBadge(),
-                            ],
-                          ],
-                        ),
-                        if (record.financialImpact != 0) ...[
-                          const SizedBox(width: AppSizes.p8),
-                          Flexible(
-                            child: AppMoneyText(
-                              amount: record.financialImpact,
-                              prefix: isPositive ? '+' : '',
-                              color: isPositive ? c.income : c.expense,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            },
+              ),
+            ),
           ),
           const SizedBox(height: AppSizes.p16),
         ],
