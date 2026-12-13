@@ -72,10 +72,19 @@ jobs:
       - name: Publish APK link
         id: gofile
         run: |
-          set -e
+          set -euo pipefail
           APK=build/app/outputs/flutter-apk/app-release.apk
-          SRV=$(curl -sS https://api.gofile.io/servers | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['data']['servers'][0]['name'])")
-          RESP=$(curl -sS -F "file=@$APK" "https://$SRV.gofile.io/contents/uploadfile")
+          test -s "$APK" || { echo "APK missing at $APK"; exit 1; }
+          SRV_JSON=$(curl -fsS https://api.gofile.io/servers)
+          SRV=$(printf '%s' "$SRV_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['servers'][0]['name'])")
+          test -n "$SRV" || { echo "no upload server returned"; exit 1; }
+          RESP=$(curl -fsS -F "file=@$APK" "https://$SRV.gofile.io/contents/uploadfile")
           LINK=$(printf '%s' "$RESP" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['data']['downloadPage'])")
+          test -n "$LINK" || { echo "upload returned no link: $RESP"; exit 1; }
+          {
+            echo "### APK ready"
+            echo ""
+            echo "$LINK"
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "APK_LINK=$LINK" >> "$GITHUB_OUTPUT"
           echo "APK download: $LINK"
