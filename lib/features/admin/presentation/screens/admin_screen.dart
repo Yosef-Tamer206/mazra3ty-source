@@ -302,6 +302,14 @@ class _AdminScreenState extends State<AdminScreen> {
     final label = _label(account);
     final farms = (account['farms'] as List?) ?? const [];
 
+    // Farms this account owns, split by what happens to them.
+    final handover = <String, String>{};
+    final handoverFarmNames = <String, String>{};
+    final transferLines = <String>[];
+    final soloFarms = <String, String>{};
+    final soloLines = <String>[];
+    final unknownLines = <String>[];
+
     // Ownership is what the database trigger checks: farms.owner_id. The
     // account's membership list alone is not enough, because a farm can be
     // owned with no matching farm_members row, so both sources are unioned.
