@@ -302,39 +302,70 @@ class _AdminScreenState extends State<AdminScreen> {
     final label = _label(account);
     final farms = (account['farms'] as List?) ?? const [];
 
-    final handover = <String, String>{};
-    final handoverFarmNames = <String, String>{};
-    final transferLines = <String>[];
-    final soloLines = <String>[];
-    final soloFarms = <String, String>{};
-    final unknownLines = <String>[];
+    // Ownership is what the database trigger checks: farms.owner_id. The
+    // account's membership list alone is not enough, because a farm can be
+    // owned with no matching farm_members row, so both sources are unioned.
+    List<Map<String, dynamic>> allFarms;
+    try {
+      allFarms = await _remote.adminListFarms();
+    } catch (_) {
+      allFarms = const [];
+    }
 
+    final farmNamesById = <String, String>{};
+    final memberCountById = <String, int>{};
+    final ownedIds = <String>{};
+    for (final f in allFarms) {
+      final fid = f['id'] as String?;
+      if (fid == null) continue;
+      farmNamesById[fid] = ((f['name'] as String?) ?? '').trim();
+      memberCountById[fid] = (f['member_count'] as num?)?.toInt() ?? 0;
+      if (f['owner_id'] == id) ownedIds.add(fid);
+    }
     for (final f in farms) {
       final farm = f as Map;
-      final farmId = farm['farmId'] as String?;
-      if (farmId == null) continue;
-      final farmName = ((farm['farmName'] as String?) ?? '').trim();
-      final isOwner = farm['role'] == 'owner';
+      final fid = farm['farmId'] as String?;
+      if (fid == null) continue;
+      farmNamesById.putIfAbsent(
+        fid,
+        () => ((farm['farmName'] as String?) ?? '').trim(),
+      );
+      if (farm['role'] == 'owner') ownedIds.add(fid);
+    }
 
+    for (final fid in ownedIds) {
+      final farmName = farmNamesById[fid] ?? '';
       List<Map<String, dynamic>> members;
       try {
-        members = await _remote.adminFarmMembers(farmId);
+        members = await _remote.adminFarmMembers(fid);
       } catch (_) {
-        unknownLines.add(farmName);
+        members = const [];
+      }
+      final others =
+          members.where((m) => m['user_id'] != id).toList(growable: false);
+
+      if (others.isNotEmpty) {
+        final successor = others.first;
+        handover[fid] = successor['user_id'] as String;
+        handoverFarmNames[fid] = farmName;
+        transferLines.add('$farmName -> ${_memberLabel(successor)}');
         continue;
       }
 
-      final others =
-          members.where((m) => m['user_id'] != id).toList(growable: false);
-      if (others.isEmpty) {
-        soloLines.add(farmName);
-        soloFarms[farmName] = farmId;
-      } else if (isOwner) {
-        final successor = others.first;
-        handover[farmId] = successor['user_id'] as String;
-        handoverFarmNames[farmId] = farmName;
-        transferLines.add('$farmName -> ${_memberLabel(successor)}');
+      // No other member came back. That is either a farm this account is
+      // alone in, or a member list we were not allowed to read. Only the
+      // first may be wiped, so the count decides.
+      final count = memberCountById[fid] ?? 0;
+      if (count > 1) {
+        if (!mounted) return;
+        AppNotification.showError(
+          context,
+          'مقدرتش أقرأ أعضاء مزرعة $farmName، فالحساب مااتمسحش.',
+        );
+        return;
       }
+      soloLines.add(farmName);
+      soloFarms[farmName] = fid;
     }
 
     // A farm with no other member cannot be handed over, and the database
