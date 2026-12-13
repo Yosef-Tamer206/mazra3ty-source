@@ -411,7 +411,7 @@ class SupabaseDataSource {
     final rows = await _c
         .from('farm_members')
         .select(
-          'user_id, role, created_at, ',
+          'user_id, role, created_at, profiles(display_name, display_id)',
         )
         .eq('farm_id', farmId)
         .order('created_at', ascending: true);
