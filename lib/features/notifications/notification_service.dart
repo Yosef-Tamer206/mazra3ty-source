@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -10,6 +11,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class NotificationService {
   NotificationService._();
 
+  static final GlobalKey<ScaffoldMessengerState> messengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+  static String? lastError;
+  static bool _errorShown = false;
   static bool _ready = false;
   static String? _token;
   static StreamSubscription<AuthState>? _authSub;
@@ -40,7 +45,7 @@ class NotificationService {
       });
       if (Supabase.instance.client.auth.currentSession != null) _setup();
     } catch (e) {
-      debugPrint('push init failed: $e');
+      _fail('init', e);
     }
   }
 
@@ -51,7 +56,7 @@ class NotificationService {
       _token = await FirebaseMessaging.instance.getToken();
       await _register();
     } catch (e) {
-      debugPrint('push setup failed: $e');
+      _fail('setup', e);
     }
   }
 
@@ -64,8 +69,25 @@ class NotificationService {
       await Supabase.instance.client
           .rpc('register_device_token', params: {'p_token': t});
     } catch (e) {
-      debugPrint('push register failed: $e');
+      _fail('register', e);
     }
+  }
+
+  /// Records the failure and shows it once, so a broken push setup is never
+  /// silent in a release build.
+  static void _fail(String where, Object e) {
+    lastError = '$where: $e';
+    debugPrint('push $where failed: $e');
+    if (_errorShown) return;
+    _errorShown = true;
+    Future<void>.delayed(const Duration(seconds: 3), () {
+      messengerKey.currentState?.showSnackBar(
+        SnackBar(
+          content: Text('الإشعارات مش شغالة: $lastError'),
+          duration: const Duration(seconds: 8),
+        ),
+      );
+    });
   }
 
   /// Call before signing out so this phone stops getting the old user's pushes.
