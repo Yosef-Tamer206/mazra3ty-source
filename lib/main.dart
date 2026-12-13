@@ -171,6 +171,7 @@ class _UserScope extends StatelessWidget {
             supportedLocales: context.supportedLocales,
             localizationsDelegates: context.localizationDelegates,
             navigatorKey: appNavigatorKey,
+            scaffoldMessengerKey: NotificationService.messengerKey,
             home: const AppGate(),
             onGenerateRoute: AppRouter.onGenerateRoute,
           );
