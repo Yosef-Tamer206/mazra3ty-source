@@ -4,7 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 
-import '../../auth/cubit/auth_cubit.dart';
+import '../auth/cubit/auth_cubit.dart';
 import '../../core/di/injection_container.dart' as di;
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
