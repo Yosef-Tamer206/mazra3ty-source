@@ -346,8 +346,13 @@ class _AdminScreenState extends State<AdminScreen> {
       List<Map<String, dynamic>> members;
       try {
         members = await _remote.adminFarmMembers(fid);
-      } catch (_) {
-        members = const [];
+      } catch (e) {
+        if (!mounted) return;
+        AppNotification.showError(
+          context,
+          'مقدرتش أقرأ أعضاء $farmName (${friendlyErrorMessage(e)})، فالحساب مااتمسحش.',
+        );
+        return;
       }
       final others =
           members.where((m) => m['user_id'] != id).toList(growable: false);
@@ -356,7 +361,7 @@ class _AdminScreenState extends State<AdminScreen> {
         final successor = others.first;
         handover[fid] = successor['user_id'] as String;
         handoverFarmNames[fid] = farmName;
-        transferLines.add('$farmName -> ${_memberLabel(successor)}');
+        transferLines.add('هتتنقل $farmName مع سجلاتها لـ ${_memberLabel(successor)}.');
         continue;
       }
 
@@ -368,7 +373,7 @@ class _AdminScreenState extends State<AdminScreen> {
         if (!mounted) return;
         AppNotification.showError(
           context,
-          'مقدرتش أقرأ أعضاء مزرعة $farmName، فالحساب مااتمسحش.',
+          'مقدرتش أقرأ أعضاء $farmName، فالحساب مااتمسحش.',
         );
         return;
       }
@@ -393,7 +398,7 @@ class _AdminScreenState extends State<AdminScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'مزرعة $names مفيش فيها عضو تاني، فالحساب مش هينفع يتمسح وهي موجودة.',
+              '$names مفيش فيها عضو تاني، فالحساب مش هينفع يتمسح وهي موجودة.',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: AppSizes.p8),
@@ -430,7 +435,7 @@ class _AdminScreenState extends State<AdminScreen> {
           if (!mounted) return;
           AppNotification.showError(
             context,
-            'مزرعة ${entry.key} مااتمسحتش (${friendlyErrorMessage(e)})، فالحساب مااتمسحش.',
+            '${entry.key} مااتمسحتش (${friendlyErrorMessage(e)})، فالحساب مااتمسحش.',
           );
           return;
         }
@@ -456,7 +461,7 @@ class _AdminScreenState extends State<AdminScreen> {
             for (final line in transferLines)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSizes.p4),
-                child: Text('هتتنقل مزرعة $line مع سجلاتها.'),
+                child: Text(line),
               ),
           ],
           if (soloLines.isNotEmpty) ...[
@@ -465,7 +470,7 @@ class _AdminScreenState extends State<AdminScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSizes.p4),
                 child: Text(
-                  'مزرعة $name الحساب هو العضو الوحيد فيها، فهتتمسح مع الحساب وكل سجلاتها ومش هينفع ترجع.',
+                  '$name الحساب هو العضو الوحيد فيها، فهتتمسح مع الحساب وكل سجلاتها ومش هينفع ترجع.',
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.error,
                     fontWeight: FontWeight.bold,
@@ -478,7 +483,7 @@ class _AdminScreenState extends State<AdminScreen> {
             for (final name in unknownLines)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSizes.p4),
-                child: Text('مقدرتش أقرأ أعضاء مزرعة $name، فهيتم التعامل معاها وقت الحذف.'),
+                child: Text('مقدرتش أقرأ أعضاء $name، فهيتم التعامل معاها وقت الحذف.'),
               ),
           ],
         ],
@@ -519,7 +524,7 @@ class _AdminScreenState extends State<AdminScreen> {
           if (!mounted) return;
           AppNotification.showError(
             context,
-            'مزرعة $farmName مااتنقلتش، فالحساب مااتمسحش. جرّب تاني.',
+            '$farmName مااتنقلتش، فالحساب مااتمسحش. جرّب تاني.',
           );
           return;
         }
@@ -527,7 +532,7 @@ class _AdminScreenState extends State<AdminScreen> {
         if (!mounted) return;
         AppNotification.showError(
           context,
-          'مزرعة $farmName مااتنقلتش (${friendlyErrorMessage(e)})، فالحساب مااتمسحش.',
+          '$farmName مااتنقلتش (${friendlyErrorMessage(e)})، فالحساب مااتمسحش.',
         );
         return;
       }
