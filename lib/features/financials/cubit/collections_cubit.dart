@@ -86,7 +86,7 @@ class CollectionsCubit extends Cubit<CollectionsState> with SessionGuard<Collect
     }
   }
 
-  Future<void> saveCollection({
+  Future<bool> saveCollection({
     String? id,
     required String farmId,
     required String traderName,
@@ -97,7 +97,7 @@ class CollectionsCubit extends Cubit<CollectionsState> with SessionGuard<Collect
     final g = sessionGen;
     if (traderName.trim().isEmpty) {
       emitIfCurrent(g, CollectionsError(message: AppStrings.traderNameRequired));
-      return;
+      return false;
     }
 
     try {
@@ -137,19 +137,25 @@ class CollectionsCubit extends Cubit<CollectionsState> with SessionGuard<Collect
       );
 
       await financialsRepository.saveCollection(collection);
-      await loadCollections(farmId);
     } catch (e) {
       emitIfCurrent(g, CollectionsError(message: friendlyErrorMessage(e)));
+      return false;
     }
+    // Only reload once the write is confirmed, so a failed save cannot look
+    // like a successful one to the caller.
+    await loadCollections(farmId);
+    return true;
   }
 
-  Future<void> deleteCollection(String id, String farmId) async {
+  Future<bool> deleteCollection(String id, String farmId) async {
     final g = sessionGen;
     try {
       await financialsRepository.deleteCollection(id);
-      await loadCollections(farmId);
     } catch (e) {
       emitIfCurrent(g, CollectionsError(message: friendlyErrorMessage(e)));
+      return false;
     }
+    await loadCollections(farmId);
+    return true;
   }
 }
