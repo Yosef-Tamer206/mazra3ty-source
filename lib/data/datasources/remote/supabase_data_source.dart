@@ -123,11 +123,16 @@ class SupabaseDataSource {
   }
 
   Future<Map<String, dynamic>?> findProfileByDisplayId(int displayId) async {
-    return await _c
-        .from('profiles')
-        .select()
-        .eq('display_id', displayId)
-        .maybeSingle();
+    // Profiles are now readable only inside your own farms, so the
+    // add-accountant lookup goes through a narrow security-definer function
+    // that returns nothing but the id, the number and the name.
+    final rows = await _c.rpc(
+      'lookup_profile',
+      params: {'p_display_id': displayId},
+    );
+    final list = (rows as List?) ?? const [];
+    if (list.isEmpty) return null;
+    return Map<String, dynamic>.from(list.first as Map);
   }
 
   /// Everything we have about one member of a farm: their account, when they
@@ -167,11 +172,14 @@ class SupabaseDataSource {
     int? addedByNumber;
     final addedBy = member?['added_by'] as String?;
     if (addedBy != null) {
-      final adder = await _c
-          .from('profiles')
-          .select('display_id, display_name')
-          .eq('id', addedBy)
-          .maybeSingle();
+      final adderRows = await _c.rpc(
+        'lookup_profile',
+        params: {'p_id': addedBy},
+      );
+      final adderList = (adderRows as List?) ?? const [];
+      final adder = adderList.isEmpty
+          ? null
+          : Map<String, dynamic>.from(adderList.first as Map);
       addedByName = adder?['display_name'] as String?;
       addedByNumber = (adder?['display_id'] as num?)?.toInt();
     }
