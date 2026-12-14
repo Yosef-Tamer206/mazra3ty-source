@@ -7,6 +7,7 @@ import '../../../../core/di/injection_container.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/theme/app_theme_extension.dart';
 import '../../../../core/utils/error_messages.dart';
+import '../../../../core/utils/formatters.dart';
 import '../../../../data/datasources/remote/supabase_data_source.dart';
 import '../../../../shared/widgets/app_custom_app_bar.dart';
 
@@ -430,7 +431,7 @@ class _MemberProfileScreenState extends State<MemberProfileScreen> {
                                     ),
                                   ),
                                   Text(
-                                    '${amount.toStringAsFixed(0)} ${AppStrings.currencyEgp}',
+                                    AppFormatters.formatCurrency(amount),
                                     style: AppTextStyles.bodyMedium.copyWith(
                                       color: c.primary,
                                       fontWeight: FontWeight.bold,
