@@ -27,6 +27,7 @@ import '../../../../shared/widgets/payment_method_selector.dart';
 import '../../../home/cubit/farm_cubit.dart';
 import '../../../home/cubit/farm_state.dart';
 import '../../cubit/collections_cubit.dart';
+import '../../cubit/outgoings_cubit.dart';
 import '../../cubit/collections_state.dart';
 
 class CollectionsScreen extends StatefulWidget {
@@ -151,33 +152,33 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           child: AppButton(
             text: AppStrings.save,
             onPressed: () async {
-              if (formKey.currentState?.validate() ?? false) {
-                final farmState = parentContext.read<FarmCubit>().state;
-                final farmId = farmState is FarmLoaded
-                    ? farmState.farm.id
-                    : item.farmId;
-                final collectionsCubit = parentContext.read<CollectionsCubit>();
+              if (!(formKey.currentState?.validate() ?? false)) return;
+              final farmState = parentContext.read<FarmCubit>().state;
+              final farmId =
+                  farmState is FarmLoaded ? farmState.farm.id : item.farmId;
+              final collectionsCubit = parentContext.read<CollectionsCubit>();
 
-                Navigator.pop(parentContext);
+              final saved = await collectionsCubit.saveCollection(
+                id: item.id,
+                farmId: farmId,
+                traderName: traderController.text.trim(),
+                amount: AppFormatters.parseDouble(amountController.text),
+                remaining: AppFormatters.parseDouble(
+                  remainingController.text,
+                ),
+                remainingPaymentMethod: selectedPaymentMethod,
+              );
 
-                await collectionsCubit.saveCollection(
-                  id: item.id,
-                  farmId: farmId,
-                  traderName: traderController.text.trim(),
-                  amount: AppFormatters.parseDouble(amountController.text),
-                  remaining: AppFormatters.parseDouble(
-                    remainingController.text,
-                  ),
-                  remainingPaymentMethod: selectedPaymentMethod,
-                );
+              // Keep the dialog open when the write failed so the user can
+              // retry instead of being told it worked.
+              if (!saved || !parentContext.mounted) return;
 
-                if (parentContext.mounted) {
-                  AppNotification.showSuccess(
-                    parentContext,
-                    AppStrings.collectionUpdated,
-                  );
-                }
-              }
+              parentContext.read<OutgoingsCubit>().loadOutgoings(farmId);
+              Navigator.pop(parentContext);
+              AppNotification.showSuccess(
+                parentContext,
+                AppStrings.collectionUpdated,
+              );
             },
           ),
         ),
@@ -198,11 +199,11 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     if (confirm == true && parentContext.mounted) {
       final farmState = parentContext.read<FarmCubit>().state;
       final farmId = farmState is FarmLoaded ? farmState.farm.id : item.farmId;
-      await parentContext.read<CollectionsCubit>().deleteCollection(
-        item.id,
-        farmId,
-      );
-      if (parentContext.mounted) {
+      final deleted = await parentContext
+          .read<CollectionsCubit>()
+          .deleteCollection(item.id, farmId);
+      if (deleted && parentContext.mounted) {
+        parentContext.read<OutgoingsCubit>().loadOutgoings(farmId);
         AppNotification.showSuccess(parentContext, AppStrings.collectionDeleted);
       }
     }
@@ -246,7 +247,14 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           ),
         ),
       ),
-      body: _buildBody(context),
+      body: BlocListener<CollectionsCubit, CollectionsState>(
+        listener: (context, state) {
+          if (state is CollectionsError) {
+            AppNotification.showError(context, state.message);
+          }
+        },
+        child: _buildBody(context),
+      ),
     );
   }
 
@@ -255,6 +263,12 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       builder: (context, state) {
         if (state is CollectionsLoading) {
           return const Center(child: AppLoadingIndicator());
+        }
+        if (state is CollectionsError) {
+          return AppErrorState(
+            message: state.message,
+            onRetry: _loadCollections,
+          );
         }
         if (state is CollectionsLoaded && state.collections.isEmpty) {
           return Center(
