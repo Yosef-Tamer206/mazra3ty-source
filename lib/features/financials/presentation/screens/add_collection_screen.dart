@@ -14,6 +14,7 @@ import '../../../../shared/widgets/payment_method_selector.dart';
 import '../../../home/cubit/farm_cubit.dart';
 import '../../../home/cubit/farm_state.dart';
 import '../../cubit/collections_cubit.dart';
+import '../../cubit/outgoings_cubit.dart';
 import '../../cubit/collections_state.dart';
 
 class AddCollectionScreen extends StatefulWidget {
@@ -57,7 +58,7 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
           ? AppFormatters.parseDouble(_remainingController.text)
           : null;
 
-      await context.read<CollectionsCubit>().saveCollection(
+      final saved = await context.read<CollectionsCubit>().saveCollection(
         farmId: farmId,
         traderName: _traderNameController.text.trim(),
         amount: amount,
@@ -65,11 +66,24 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
         remainingPaymentMethod: _selectedPaymentMethod,
       );
 
-      if (mounted) {
-        setState(() => _isLoading = false);
-        AppNotification.showSuccess(context, AppStrings.collectionAdded);
-        Navigator.pop(context);
-      }
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+
+      // The write failed: the listener already showed the error, so keep the
+      // form filled and say nothing about success.
+      if (!saved) return;
+
+      // A wallet or InstaPay remaining writes an automatic outgoing, so the
+      // outgoings tab must reload or it keeps showing the old list.
+      context.read<OutgoingsCubit>().loadOutgoings(farmId);
+
+      _traderNameController.clear();
+      _amountController.clear();
+      _remainingController.clear();
+      setState(() => _selectedPaymentMethod = AppStrings.cashAmount);
+
+      AppNotification.showSuccess(context, AppStrings.collectionAdded);
+      Navigator.pop(context);
     }
   }
 
