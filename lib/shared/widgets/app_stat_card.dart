@@ -33,62 +33,78 @@ class AppStatCard extends StatelessWidget {
     return AppCard(
       onTap: onTap,
       backgroundColor: cardColor,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
                   title,
                   style: AppTextStyles.titleSmall.copyWith(
                     color: c.textSecondary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: AppSizes.p6),
-                AnimatedSwitcher(
-                  duration: AppSizes.durationFast,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: ScaleTransition(
-                      scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
-                      alignment: Alignment.centerRight,
-                      child: child,
-                    ),
+              ),
+              if (icon != null) ...[
+                const SizedBox(width: AppSizes.p8),
+                Container(
+                  padding: const EdgeInsets.all(AppSizes.p8),
+                  decoration: BoxDecoration(
+                    color: effectiveIconColor.withValues(alpha: 0.15),
+                    shape: BoxShape.circle,
                   ),
-                  child: Text(
-                    value,
-                    key: ValueKey(value),
-                    style: AppTextStyles.headlineMedium.copyWith(
-                      color: c.textPrimary,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  child: Icon(
+                    icon,
+                    color: effectiveIconColor,
+                    size: AppSizes.iconSm,
                   ),
                 ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: AppSizes.p4),
-                  Text(
-                    subtitle!,
-                    style: AppTextStyles.bodySmall.copyWith(
-                      color: c.textMuted,
-                    ),
-                  ),
-                ],
               ],
+            ],
+          ),
+          const SizedBox(height: AppSizes.p6),
+          // The value owns the full width of the card and never wraps: the
+          // number and its currency stay on one line, and a long amount
+          // shrinks to fit instead of breaking mid-number.
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: AnimatedSwitcher(
+              duration: AppSizes.durationFast,
+              transitionBuilder: (child, anim) => FadeTransition(
+                opacity: anim,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
+                  alignment: AlignmentDirectional.centerStart,
+                  child: child,
+                ),
+              ),
+              child: FittedBox(
+                key: ValueKey(value),
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: AppTextStyles.headlineMedium.copyWith(
+                    color: c.textPrimary,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
             ),
           ),
-          if (icon != null) ...[
-            const SizedBox(width: AppSizes.p12),
-            Container(
-              padding: const EdgeInsets.all(AppSizes.p12),
-              decoration: BoxDecoration(
-                color: effectiveIconColor.withValues(alpha: 0.15),
-                shape: BoxShape.circle,
+          if (subtitle != null) ...[
+            const SizedBox(height: AppSizes.p4),
+            Text(
+              subtitle!,
+              style: AppTextStyles.bodySmall.copyWith(
+                color: c.textMuted,
               ),
-              child: Icon(icon, color: effectiveIconColor, size: AppSizes.iconMd),
             ),
           ],
         ],
