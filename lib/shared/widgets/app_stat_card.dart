@@ -78,7 +78,6 @@ class AppStatCard extends StatelessWidget {
                 opacity: anim,
                 child: ScaleTransition(
                   scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
-                  alignment: AlignmentDirectional.centerStart,
                   child: child,
                 ),
               ),
