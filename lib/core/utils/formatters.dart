@@ -77,7 +77,9 @@ abstract class AppFormatters {
     final wholeAmount = truncateToWholePounds(amount).toInt();
     final formatted = _integerFormat.format(wholeAmount);
     const symbol = AppConstants.defaultCurrency;
-    return symbol.isEmpty ? formatted : '$formatted $symbol';
+    // Non-breaking space keeps the amount and the currency symbol on one
+    // line, so "ج.م" never wraps away from the number.
+    return symbol.isEmpty ? formatted : '$formatted\u00A0$symbol';
   }
 
   /// Price per unit (for example the price of a kilo) is allowed to be a
@@ -87,7 +89,9 @@ abstract class AppFormatters {
     if (price.isNaN || price.isInfinite) return '0';
     final formatted = _unitPriceFormat.format(price);
     const symbol = AppConstants.defaultCurrency;
-    return symbol.isEmpty ? formatted : '$formatted $symbol';
+    // Non-breaking space keeps the amount and the currency symbol on one
+    // line, so "ج.م" never wraps away from the number.
+    return symbol.isEmpty ? formatted : '$formatted\u00A0$symbol';
   }
 
   static String formatNumber(num value) {
