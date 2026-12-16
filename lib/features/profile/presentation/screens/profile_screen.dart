@@ -572,7 +572,18 @@ class ProfileScreen extends StatelessWidget {
                     start: AppSizes.p16,
                     bottom: -32,
                     child: GestureDetector(
-                      onTap: (farm?.isOwner ?? false) ? () => imageSheet(false, hasPhoto) : null,
+                      onTap: () {
+                        // Never a dead tap: the owner gets the picker, anyone
+                        // else is told why they cannot change it.
+                        if (farm?.isOwner ?? false) {
+                          imageSheet(false, hasPhoto);
+                        } else {
+                          AppNotification.showError(
+                            context,
+                            AppStrings.farmPhotoOwnerOnly,
+                          );
+                        }
+                      },
                       child: Stack(
                         clipBehavior: Clip.none,
                         children: [
