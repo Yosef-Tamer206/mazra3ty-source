@@ -84,6 +84,7 @@
   "pdfNothingToExport": "There are no trader records to export. The PDF button exports trader records only; saved days are in the financial records tab.",
   "farmNotReady": "The farm has not loaded yet. Try again in a moment.",
   "emailNotConfirmed": "Your email is not confirmed yet. Open the confirmation email and try again.",
+  "farmPhotoOwnerOnly": "Only the farm owner can change the farm photo.",
   "pricePerKgLabel": "Price per kg",
   "profileImageError": "An error occurred while updating the image",
   "profileImageSuccess": "Farm image updated successfully",
