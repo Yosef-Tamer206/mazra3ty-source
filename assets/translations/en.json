@@ -81,6 +81,8 @@
   "paymentTitle": "Payment and delivery",
   "pdfGeneratedSuccess": "PDF file created successfully",
   "pdfGenerationError": "An error occurred while creating the PDF file",
+  "pdfNothingToExport": "There are no trader records to export. The PDF button exports trader records only; saved days are in the financial records tab.",
+  "farmNotReady": "The farm has not loaded yet. Try again in a moment.",
   "pricePerKgLabel": "Price per kg",
   "profileImageError": "An error occurred while updating the image",
   "profileImageSuccess": "Farm image updated successfully",
