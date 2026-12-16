@@ -24,6 +24,9 @@ class _AddTraderScreenState extends State<AddTraderScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _vehicleController = TextEditingController();
+  // Set only when this screen asked for a save, so a plain refresh of the
+  // list can never be mistaken for a successful add.
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -49,6 +52,7 @@ class _AddTraderScreenState extends State<AddTraderScreen> {
         return;
       }
       if (mounted) {
+        setState(() => _saving = true);
         context.read<TradersCubit>().addTrader(
               farmId: farmId,
               name: _nameController.text,
@@ -66,15 +70,20 @@ class _AddTraderScreenState extends State<AddTraderScreen> {
       ),
       body: BlocListener<TradersCubit, TradersState>(
         listener: (context, state) {
+          if (!_saving) return;
           if (state is TradersLoaded && state.traders.isNotEmpty) {
             final newTraderName = _nameController.text.trim();
-            final newlyAdded = state.traders.firstWhere(
-              (t) => t.name == newTraderName,
-              orElse: () => state.traders.first,
-            );
-
+            // Only the trader that was actually just typed. Falling back to
+            // the first trader in the list opened the wrong account.
+            final newlyAdded = state.traders
+                .where((t) => t.name.trim() == newTraderName)
+                .firstOrNull;
+            _saving = false;
             AppNotification.showSuccess(context, AppStrings.operationSuccess);
-
+            if (newlyAdded == null) {
+              Navigator.pop(context);
+              return;
+            }
             Navigator.pushReplacementNamed(
               context,
               AppRoutes.traderAccounts,
@@ -84,6 +93,7 @@ class _AddTraderScreenState extends State<AddTraderScreen> {
               },
             );
           } else if (state is TradersError) {
+            _saving = false;
             AppNotification.showError(context, state.message);
           }
         },
