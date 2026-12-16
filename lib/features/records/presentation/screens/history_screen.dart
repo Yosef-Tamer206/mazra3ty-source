@@ -67,7 +67,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
     bool mineOnly = false,
   }) async {
     final farmState = context.read<FarmCubit>().state;
-    if (farmState is! FarmLoaded) return;
+    // Never fail without a word: the button stays tappable, and every reason
+    // it cannot export is said out loud.
+    if (farmState is! FarmLoaded) {
+      AppNotification.showError(context, AppStrings.farmNotReady);
+      return;
+    }
 
     var list = records;
     if (mineOnly) {
@@ -78,6 +83,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
         AppNotification.showInfo(context, AppStrings.noDataAvailable);
         return;
       }
+    } else if (list.isEmpty) {
+      AppNotification.showInfo(context, AppStrings.pdfNothingToExport);
+      return;
     }
 
     setState(() => _isExportingPdf = true);
@@ -150,7 +158,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           color: Colors.white,
                         ),
                         tooltip: AppStrings.shareHistoryPdf,
-                        enabled: currentRecords.isNotEmpty,
                         onSelected: (value) {
                           if (value == 'all') {
                             _shareHistoryAsPdf(currentRecords);
