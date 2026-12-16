@@ -195,11 +195,21 @@ class AuthCubit extends Cubit<AuthState> {
 
   String _friendlyAuthError(AuthException e) {
     final msg = e.message.toLowerCase();
-    if (msg.contains('invalid login')) return AppStrings.invalidCredentials;
+    // Wrong credentials must never be reported as a weak password: a user with
+    // a perfectly good password gets told it is too short and never learns the
+    // real reason. Match the specific phrases, not the word "password".
+    if (msg.contains('invalid login') || msg.contains('invalid email or password')) {
+      return AppStrings.invalidCredentials;
+    }
     if (msg.contains('already registered') || msg.contains('already been registered')) {
       return AppStrings.emailAlreadyRegistered;
     }
-    if (msg.contains('password')) return AppStrings.passwordWeak;
+    if (msg.contains('not confirmed')) return AppStrings.emailNotConfirmed;
+    if (msg.contains('password should be') ||
+        msg.contains('password is too weak') ||
+        msg.contains('weak password')) {
+      return AppStrings.passwordWeak;
+    }
     if (msg.contains('email')) return AppStrings.invalidEmail;
     return e.message;
   }
