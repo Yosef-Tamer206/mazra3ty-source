@@ -228,6 +228,8 @@ abstract class AppStrings {
   static String get pdfNothingToExport => 'pdfNothingToExport'.tr();
 
   static String get farmNotReady => 'farmNotReady'.tr();
+
+  static String get emailNotConfirmed => 'emailNotConfirmed'.tr();
   // حدث خطأ أثناء إنشاء ملف الـ PDF
   static String get editDailySummary => 'editDailySummary'.tr();
   // تعديل ملخص اليوم
