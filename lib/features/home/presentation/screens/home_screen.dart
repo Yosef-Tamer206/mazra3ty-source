@@ -159,16 +159,20 @@ class _HomeScreenState extends State<HomeScreen> {
                       ownerName: ownerController.text,
                       startNewCycle: startNewCycle,
                     );
-                if (startNewCycle && parentContext.mounted) {
-                  AppNotification.showSuccess(
-                      parentContext, AppStrings.cycleStarted);
-                }
                 final state = farmCubit.state;
                 if (state is FarmLoaded) {
+                  // Only now is it true that the farm was created and the new
+                  // cycle started, so only now is the success said.
+                  if (startNewCycle && parentContext.mounted) {
+                    AppNotification.showSuccess(
+                        parentContext, AppStrings.cycleStarted);
+                  }
                   tradersCubit.loadTraders(state.farm.id);
                   recordsCubit.loadRecords();
                   collectionsCubit.loadCollections(state.farm.id);
                   outgoingsCubit.loadOutgoings(state.farm.id);
+                } else if (state is FarmError && parentContext.mounted) {
+                  AppNotification.showError(parentContext, state.message);
                 }
               }
             },
@@ -212,6 +216,9 @@ class _HomeScreenState extends State<HomeScreen> {
             AppRoutes.farmSetup,
             (route) => false,
           );
+        } else if (state is FarmError) {
+          // The delete failed: say so instead of leaving the button looking dead.
+          AppNotification.showError(parentContext, state.message);
         }
       }
     }
