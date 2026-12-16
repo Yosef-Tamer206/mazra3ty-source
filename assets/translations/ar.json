@@ -111,6 +111,8 @@
   "generatingPdf": "جاري تجهيز ملف الـ PDF...",
   "pdfGeneratedSuccess": "تم إنشاء ملف الـ PDF بنجاح",
   "pdfGenerationError": "حدث خطأ أثناء إنشاء ملف الـ PDF",
+  "pdfNothingToExport": "لا توجد سجلات تجار للتصدير. زرّ PDF يصدّر سجلات التجار فقط، والأيام المحفوظة تجدها في تبويب السجلات المالية.",
+  "farmNotReady": "المزرعة لم تُحمّل بعد، حاول مرة أخرى بعد لحظات.",
   "editDailySummary": "تعديل ملخص اليوم",
   "saveChanges": "حفظ التعديلات",
   "cashAmount": "نقدي",
