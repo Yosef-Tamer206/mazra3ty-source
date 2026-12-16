@@ -224,6 +224,10 @@ abstract class AppStrings {
   static String get pdfGeneratedSuccess => 'pdfGeneratedSuccess'.tr();
   // تم إنشاء ملف الـ PDF بنجاح
   static String get pdfGenerationError => 'pdfGenerationError'.tr();
+
+  static String get pdfNothingToExport => 'pdfNothingToExport'.tr();
+
+  static String get farmNotReady => 'farmNotReady'.tr();
   // حدث خطأ أثناء إنشاء ملف الـ PDF
   static String get editDailySummary => 'editDailySummary'.tr();
   // تعديل ملخص اليوم
