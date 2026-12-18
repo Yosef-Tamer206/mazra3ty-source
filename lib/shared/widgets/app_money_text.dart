@@ -39,13 +39,27 @@ class AppMoneyText extends StatelessWidget {
       crossAxisAlignment: crossAxisAlignment,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          numericStr,
-          style: numericStyle ??
-              AppTextStyles.titleMedium.copyWith(
-                fontWeight: FontWeight.bold,
-                color: color ?? c.primary,
-              ),
+        // The amount stays on one line and shrinks to fit a narrow card
+        // instead of wrapping or overflowing.
+        Align(
+          alignment: crossAxisAlignment == CrossAxisAlignment.end
+              ? AlignmentDirectional.centerEnd
+              : (crossAxisAlignment == CrossAxisAlignment.center
+                    ? AlignmentDirectional.center
+                    : AlignmentDirectional.centerStart),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              numericStr,
+              maxLines: 1,
+              softWrap: false,
+              style: numericStyle ??
+                  AppTextStyles.titleMedium.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: color ?? c.primary,
+                  ),
+            ),
+          ),
         ),
         if (showWords && wordsStr.isNotEmpty) ...[
           const SizedBox(height: 2.0),
