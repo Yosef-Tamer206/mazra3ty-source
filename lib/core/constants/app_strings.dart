@@ -628,4 +628,10 @@ abstract class AppStrings {
   static String get notifMinutesAgo => 'notifMinutesAgo'.tr();
   static String get notifHoursAgo => 'notifHoursAgo'.tr();
   static String get notifDaysAgo => 'notifDaysAgo'.tr();
+
+  // Deleting a collection that created an automatic outgoing
+  static String get deleteCollectionWithOutgoingConfirm =>
+      'deleteCollectionWithOutgoingConfirm'.tr();
+  static String get collectionDeletedWithOutgoing =>
+      'collectionDeletedWithOutgoing'.tr();
 }
