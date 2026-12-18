@@ -43,9 +43,14 @@ class CollectionsCubit extends Cubit<CollectionsState> with SessionGuard<Collect
       final traders = await traderRepository.getTraders(fId);
       final transactions = await traderRepository.getAllTransactions(fId);
 
+      // الواصل = المبلغ + الباقي. The remaining is money received too (cash,
+      // wallet or InstaPay), and every row in the summary already prints
+      // amount + remaining, so the total has to include it or it contradicts
+      // its own rows. Non-cash remainings still produce their automatic
+      // outgoing, which then cancels them out in the net exactly once.
       double total = 0.0;
       for (final col in collections) {
-        total += col.amount.truncateToDouble();
+        total += (col.amount + col.remaining).truncateToDouble();
       }
 
       final Map<String, double> remainingMap = {};
