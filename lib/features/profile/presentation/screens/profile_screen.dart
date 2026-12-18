@@ -802,7 +802,8 @@ class ProfileScreen extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
+          Expanded(
+            child: Row(
             children: [
               Container(
                 padding: const EdgeInsets.all(AppSizes.p8),
@@ -813,14 +814,15 @@ class ProfileScreen extends StatelessWidget {
                 child: Icon(icon, size: 20, color: c.primary),
               ),
               const SizedBox(width: AppSizes.p12),
-              Text(
+              Flexible(child: Text(
                 label,
                 style: AppTextStyles.bodyMedium.copyWith(
                   color: c.textSecondary,
                   fontWeight: FontWeight.w500,
                 ),
-              ),
+              )),
             ],
+          ),
           ),
           Text(
             value,
@@ -912,7 +914,8 @@ class ProfileScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
+                  Expanded(
+            child: Row(
                     children: [
                       Container(
                         padding: const EdgeInsets.all(AppSizes.p8),
@@ -927,15 +930,16 @@ class ProfileScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: AppSizes.p12),
-                      Text(
+                      Flexible(child: Text(
                         AppStrings.languageSetting,
                         style: AppTextStyles.bodyMedium.copyWith(
                           fontWeight: FontWeight.w500,
                           color: c.textPrimary,
                         ),
-                      ),
+                      )),
                     ],
                   ),
+          ),
                   Row(
                     children: [
                       Text(
