@@ -248,12 +248,14 @@ class _OutgoingsScreenState extends State<OutgoingsScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
+          Expanded(
+            child: Text(
             AppStrings.itemLabel,
             style: AppTextStyles.titleMedium.copyWith(
               fontWeight: FontWeight.bold,
               color: c.textPrimary,
             ),
+          ),
           ),
           Text(
             AppStrings.totalAmountLabel,
@@ -420,18 +422,20 @@ class _OutgoingsScreenState extends State<OutgoingsScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
+          Expanded(
+            child: Row(
             children: [
               Icon(Icons.remove_circle, color: c.expense),
               const SizedBox(width: AppSizes.p8),
-              Text(
+              Flexible(child: Text(
                 AppStrings.totalOutgoings,
                 style: AppTextStyles.titleMedium.copyWith(
                   fontWeight: FontWeight.bold,
                   color: c.expense,
                 ),
-              ),
+              )),
             ],
+          ),
           ),
           Text(
             AppFormatters.formatCurrency(total),
