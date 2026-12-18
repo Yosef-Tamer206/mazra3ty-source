@@ -53,10 +53,10 @@ class NotificationService {
       });
       _authSub?.cancel();
       _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((e) {
-        // Sign-in only: a silent token refresh must not re-run the permission setup.
-        if (e.session != null &&
-            (e.event == AuthChangeEvent.signedIn ||
-                e.event == AuthChangeEvent.initialSession)) {
+        // Sign-in only. A cold start is covered by the direct call below, so
+        // reacting to initialSession as well used to start a second setup at
+        // the same moment as the first.
+        if (e.session != null && e.event == AuthChangeEvent.signedIn) {
           _setup();
         }
       });
@@ -66,16 +66,59 @@ class NotificationService {
     }
   }
 
-  static Future<void> _setup() async {
+  /// One setup at a time. Two permission requests at once make Firebase throw
+  /// "A request for permissions is already running"; that used to be reported
+  /// to the user as «الإشعارات مش شغالة» and, worse, skipped the token.
+  static Future<void>? _setupInFlight;
+  static bool _deniedShown = false;
+
+  static Future<void> _setup() {
+    final running = _setupInFlight;
+    if (running != null) return running;
+    final future = _runSetup();
+    _setupInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_setupInFlight, future)) _setupInFlight = null;
+    });
+  }
+
+  static Future<void> _runSetup() async {
     if (!_ready) return;
     try {
-      await FirebaseMessaging.instance.requestPermission();
+      final settings = await FirebaseMessaging.instance.requestPermission();
+      if (settings.authorizationStatus == AuthorizationStatus.denied) {
+        // Genuinely refused in the phone's settings: a calm line, not an error.
+        _notifyDenied();
+        return;
+      }
       _token = await FirebaseMessaging.instance.getToken();
       await _register();
       await _watchAccess();
-    } catch (e) {
-      _fail('setup', e);
+    } catch (_) {
+      // Transient (no network, a request still settling): retry once quietly
+      // before anything is said to the user.
+      try {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        _token = await FirebaseMessaging.instance.getToken();
+        await _register();
+        await _watchAccess();
+      } catch (e2) {
+        _fail('setup', e2);
+      }
     }
+  }
+
+  static void _notifyDenied() {
+    if (_deniedShown) return;
+    _deniedShown = true;
+    Future<void>.delayed(const Duration(seconds: 3), () {
+      messengerKey.currentState?.showSnackBar(
+        const SnackBar(
+          content: Text('الإشعارات مقفولة من إعدادات التليفون.'),
+          duration: Duration(seconds: 6),
+        ),
+      );
+    });
   }
 
   static Future<void> _register() async {
