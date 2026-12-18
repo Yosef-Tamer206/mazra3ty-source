@@ -2,9 +2,12 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide AuthState;
 
+import '../../core/constants/app_strings.dart';
 import '../../core/di/injection_container.dart';
 import '../../data/datasources/remote/supabase_data_source.dart';
 import '../../shared/widgets/app_custom_app_bar.dart';
+import '../../shared/widgets/app_error_state.dart';
+import '../../shared/widgets/app_notification.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -16,13 +19,21 @@ class NotificationsScreen extends StatefulWidget {
 class _NotificationsScreenState extends State<NotificationsScreen> {
   final _client = Supabase.instance.client;
   final Set<String> _busy = {};
+  // Bumped by the retry button so the realtime stream is opened again.
+  int _streamKey = 0;
 
-  bool get _ar => context.locale.languageCode == 'ar';
+  void _reportFailure(String message) {
+    if (!mounted) return;
+    AppNotification.showError(context, message);
+  }
 
   Future<void> _markRead(String id) async {
     try {
       await _client.from('notifications').update({'is_read': true}).eq('id', id);
-    } catch (_) {}
+    } catch (_) {
+      // The row stays unread on screen, so say the write did not land.
+      _reportFailure(AppStrings.notifMarkReadFailed);
+    }
   }
 
   Future<void> _readAll() async {
@@ -34,7 +45,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           .update({'is_read': true})
           .eq('user_id', uid)
           .eq('is_read', false);
-    } catch (_) {}
+    } catch (_) {
+      _reportFailure(AppStrings.notifReadAllFailed);
+    }
   }
 
   Future<void> _decide(Map<String, dynamic> n, String status) async {
@@ -49,14 +62,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       await _client
           .from('notifications')
           .update({'is_read': true, 'data': data}).eq('id', id);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_ar
-              ? 'تعذر تنفيذ الطلب. تأكد من الاتصال بالإنترنت وحاول مرة أخرى.'
-              : 'Could not complete the request. Check your connection and try again.'),
-        ));
-      }
+    } catch (_) {
+      _reportFailure(AppStrings.notifActionError);
     } finally {
       if (mounted) setState(() => _busy.remove(id));
     }
@@ -66,14 +73,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final t = DateTime.tryParse(iso ?? '')?.toLocal();
     if (t == null) return '';
     final d = DateTime.now().difference(t);
-    if (d.inMinutes < 1) return _ar ? 'الآن' : 'now';
+    if (d.inMinutes < 1) return AppStrings.notifNow;
     if (d.inMinutes < 60) {
-      return _ar ? 'منذ ${d.inMinutes} دقيقة' : '${d.inMinutes} min ago';
+      return 'notifMinutesAgo'.tr(namedArgs: {'n': '${d.inMinutes}'});
     }
     if (d.inHours < 24) {
-      return _ar ? 'منذ ${d.inHours} ساعة' : '${d.inHours} h ago';
+      return 'notifHoursAgo'.tr(namedArgs: {'n': '${d.inHours}'});
     }
-    return _ar ? 'منذ ${d.inDays} يوم' : '${d.inDays} d ago';
+    return 'notifDaysAgo'.tr(namedArgs: {'n': '${d.inDays}'});
   }
 
   IconData _icon(String kind) {
@@ -98,12 +105,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final green = Theme.of(context).colorScheme.primary;
     return Scaffold(
       appBar: AppCustomAppBar(
-        title: _ar ? 'الإشعارات' : 'Notifications',
+        title: AppStrings.notifTitle,
         actions: [
           TextButton(
             onPressed: _readAll,
             child: Text(
-              _ar ? 'قراءة الكل' : 'Read all',
+              AppStrings.notifReadAll,
               style: const TextStyle(color: Colors.white),
             ),
           ),
@@ -112,6 +119,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       body: uid == null
           ? const SizedBox.shrink()
           : StreamBuilder<List<Map<String, dynamic>>>(
+              key: ValueKey(_streamKey),
               stream: _client
                   .from('notifications')
                   .stream(primaryKey: ['id'])
@@ -120,13 +128,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   .limit(100),
               builder: (context, snap) {
                 if (snap.hasError) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(_ar
-                          ? 'تعذر تحميل الإشعارات. تأكد من الاتصال بالإنترنت.'
-                          : 'Could not load notifications. Check your connection.'),
-                    ),
+                  return AppErrorState(
+                    message: AppStrings.notifLoadError,
+                    onRetry: () => setState(() => _streamKey++),
                   );
                 }
                 if (!snap.hasData) {
@@ -134,9 +138,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 }
                 final rows = snap.data!;
                 if (rows.isEmpty) {
-                  return Center(
-                    child: Text(_ar ? 'لا توجد إشعارات' : 'No notifications'),
-                  );
+                  return Center(child: Text(AppStrings.notifEmpty));
                 }
                 return ListView.separated(
                   padding: const EdgeInsets.all(12),
@@ -207,7 +209,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                         onPressed: busy
                                             ? null
                                             : () => _decide(n, 'approved'),
-                                        child: Text(_ar ? 'موافقة' : 'Approve'),
+                                        child: Text(AppStrings.notifApprove),
                                       ),
                                     ),
                                     const SizedBox(width: 8),
@@ -216,7 +218,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                         onPressed: busy
                                             ? null
                                             : () => _decide(n, 'blocked'),
-                                        child: Text(_ar ? 'رفض' : 'Reject'),
+                                        child: Text(AppStrings.notifReject),
                                       ),
                                     ),
                                   ],
@@ -224,8 +226,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                               else
                                 Text(
                                   done == 'approved'
-                                      ? (_ar ? 'تمت الموافقة' : 'Approved')
-                                      : (_ar ? 'تم الرفض' : 'Rejected'),
+                                      ? AppStrings.notifApproved
+                                      : AppStrings.notifRejected,
                                   style: TextStyle(
                                     color: green,
                                     fontWeight: FontWeight.w700,
