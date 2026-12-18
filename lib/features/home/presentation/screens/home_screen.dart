@@ -521,48 +521,36 @@ class _HomeScreenState extends State<HomeScreen> {
               iconColor: c.primary,
             ),
             const SizedBox(height: AppSizes.p12),
-            Row(
-              children: [
-                Expanded(
-                  child: AppStatCard(
-                    title: AppStrings.tradersCount,
-                    value: AppFormatters.formatNumber(tradersCount),
-                    icon: Icons.people_outline,
-                    iconColor: c.primary,
-                  ),
-                ),
-                const SizedBox(width: AppSizes.p12),
-                Expanded(
-                  child: AppStatCard(
-                    title: AppStrings.totalCalculatedAmount,
-                    value: AppFormatters.formatCurrency(totalCalculated),
-                    icon: Icons.account_balance_wallet_outlined,
-                    iconColor: c.info,
-                  ),
-                ),
-              ],
+            _responsiveStatPair(
+              context,
+              AppStatCard(
+                title: AppStrings.tradersCount,
+                value: AppFormatters.formatNumber(tradersCount),
+                icon: Icons.people_outline,
+                iconColor: c.primary,
+              ),
+              AppStatCard(
+                title: AppStrings.totalCalculatedAmount,
+                value: AppFormatters.formatCurrency(totalCalculated),
+                icon: Icons.account_balance_wallet_outlined,
+                iconColor: c.info,
+              ),
             ),
             const SizedBox(height: AppSizes.p12),
-            Row(
-              children: [
-                Expanded(
-                  child: AppStatCard(
-                    title: AppStrings.totalReceivedAmount,
-                    value: AppFormatters.formatCurrency(totalReceived),
-                    icon: Icons.arrow_downward,
-                    iconColor: c.income,
-                  ),
-                ),
-                const SizedBox(width: AppSizes.p12),
-                Expanded(
-                  child: AppStatCard(
-                    title: AppStrings.totalRemainingAmount,
-                    value: AppFormatters.formatCurrency(totalRemaining),
-                    icon: Icons.arrow_upward,
-                    iconColor: c.expense,
-                  ),
-                ),
-              ],
+            _responsiveStatPair(
+              context,
+              AppStatCard(
+                title: AppStrings.totalReceivedAmount,
+                value: AppFormatters.formatCurrency(totalReceived),
+                icon: Icons.arrow_downward,
+                iconColor: c.income,
+              ),
+              AppStatCard(
+                title: AppStrings.totalRemainingAmount,
+                value: AppFormatters.formatCurrency(totalRemaining),
+                icon: Icons.arrow_upward,
+                iconColor: c.expense,
+              ),
             ),
             if (totalDue > 0) ...[
               const SizedBox(height: AppSizes.p12),
@@ -579,6 +567,31 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // Two stat cards side by side leave each card too narrow to read on a
+  // 320dp phone, so they stack there and stay side by side on wider screens.
+  Widget _responsiveStatPair(
+    BuildContext context,
+    Widget first,
+    Widget second,
+  ) {
+    if (MediaQuery.sizeOf(context).width < 360) {
+      return Column(
+        children: [
+          first,
+          const SizedBox(height: AppSizes.p12),
+          second,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: first),
+        const SizedBox(width: AppSizes.p12),
+        Expanded(child: second),
+      ],
+    );
+  }
+
   Widget _buildTradersSectionHeader(BuildContext context) {
     final c = context.appColors;
     final farmState = context.watch<FarmCubit>().state;
@@ -589,13 +602,15 @@ class _HomeScreenState extends State<HomeScreen> {
         return Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
+            Expanded(
+            child: Text(
               AppStrings.navTraders,
               style: AppTextStyles.titleMedium.copyWith(
                 fontWeight: FontWeight.bold,
                 color: c.textPrimary,
               ),
             ),
+          ),
             if (hasTraders && canEdit)
               TextButton.icon(
                 onPressed: () {
