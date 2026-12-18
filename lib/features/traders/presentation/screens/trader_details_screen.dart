@@ -263,10 +263,16 @@ class TraderDetailsScreen extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: AppTextStyles.bodyMedium),
-        Text(
-          value,
-          style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w600),
+        Expanded(
+          child: Text(label, style: AppTextStyles.bodyMedium),
+        ),
+        const SizedBox(width: AppSizes.p8),
+        Flexible(
+          child: Text(
+            value,
+            style:
+                AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w600),
+          ),
         ),
       ],
     );
