@@ -316,8 +316,12 @@ class _AdminScreenState extends State<AdminScreen> {
     List<Map<String, dynamic>> allFarms;
     try {
       allFarms = await _remote.adminListFarms();
-    } catch (_) {
-      allFarms = const [];
+    } catch (e) {
+      // Without the full farm list the handover plan would be built from a
+      // partial picture, so stop here instead of guessing.
+      if (!mounted) return;
+      AppNotification.showError(context, friendlyErrorMessage(e));
+      return;
     }
 
     final farmNamesById = <String, String>{};
