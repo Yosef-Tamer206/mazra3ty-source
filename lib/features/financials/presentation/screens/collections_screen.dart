@@ -331,12 +331,14 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
+          Expanded(
+            child: Text(
             AppStrings.traderNameLabel,
             style: AppTextStyles.titleMedium.copyWith(
               fontWeight: FontWeight.bold,
               color: c.textPrimary,
             ),
+          ),
           ),
           Text(
             AppStrings.receivedBeforeLoading,
@@ -445,12 +447,14 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
+                            Expanded(
+            child: Text(
                               AppStrings.remainingForTrader.tr(namedArgs: {'name': item.traderName}),
                               style: AppTextStyles.bodyMedium.copyWith(
                                 color: c.textSecondary,
                               ),
                             ),
+          ),
                             Text(
                               AppFormatters.formatCurrency(remaining),
                               style: AppTextStyles.bodyMedium.copyWith(
@@ -466,12 +470,14 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
+                              Expanded(
+            child: Text(
                                 AppStrings.remainingMethod,
                                 style: AppTextStyles.bodySmall.copyWith(
                                   color: c.textSecondary,
                                 ),
                               ),
+          ),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: AppSizes.p8,
@@ -510,22 +516,24 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
+                    Expanded(
+            child: Row(
                       children: [
                         Icon(
                           Icons.account_balance_wallet,
                           color: c.primary,
                         ),
                         const SizedBox(width: AppSizes.p8),
-                        Text(
+                        Flexible(child: Text(
                           AppStrings.totalReceived,
                           style: AppTextStyles.titleMedium.copyWith(
                             fontWeight: FontWeight.bold,
                             color: c.textPrimary,
                           ),
-                        ),
+                        )),
                       ],
                     ),
+          ),
                     Text(
                       AppFormatters.formatCurrency(state.totalCollections),
                       style: AppTextStyles.headlineMedium.copyWith(
