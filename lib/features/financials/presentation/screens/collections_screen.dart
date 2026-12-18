@@ -14,6 +14,8 @@ import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/theme/app_theme_extension.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/validators.dart';
+import '../../../../core/di/injection_container.dart';
+import '../../../../data/datasources/remote/supabase_data_source.dart';
 import '../../../../domain/entities/collection_entity.dart';
 import '../../../../shared/widgets/app_button.dart';
 import '../../../../shared/widgets/app_card.dart';
@@ -29,6 +31,7 @@ import '../../../home/cubit/farm_cubit.dart';
 import '../../../home/cubit/farm_state.dart';
 import '../../cubit/collections_cubit.dart';
 import '../../cubit/outgoings_cubit.dart';
+import '../../cubit/outgoings_state.dart';
 import '../../cubit/collections_state.dart';
 
 class CollectionsScreen extends StatefulWidget {
@@ -187,12 +190,50 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     );
   }
 
+  /// The amount of the automatic outgoing this collection created, if any.
+  /// The database deletes that line together with the collection, so the
+  /// confirmation has to name it before he taps delete.
+  Future<double?> _linkedAutoOutgoingAmount(
+    BuildContext context,
+    CollectionEntity item,
+  ) async {
+    final state = context.read<OutgoingsCubit>().state;
+    if (state is OutgoingsLoaded) {
+      for (final outgoing in state.outgoings) {
+        if (outgoing.isAutomatic && outgoing.sourceCollectionId == item.id) {
+          return outgoing.amount;
+        }
+      }
+      return null;
+    }
+    // The outgoings list is not loaded yet, so ask the server rather than
+    // show a confirmation that leaves the linked line out.
+    try {
+      final row = await sl<SupabaseDataSource>().getAutoOutgoingFor(item.id);
+      if (row == null) return null;
+      return (row['amount'] as num?)?.toDouble() ?? 0;
+    } catch (_) {
+      return null;
+    }
+  }
+
   void _confirmDelete(BuildContext context, CollectionEntity item) async {
     final parentContext = context;
+    final linkedAmountValue = await _linkedAutoOutgoingAmount(
+      parentContext,
+      item,
+    );
+    final linkedAmount = linkedAmountValue == null
+        ? ''
+        : AppFormatters.formatCurrency(linkedAmountValue);
     final confirm = await ConfirmationDialog.show(
       context: parentContext,
       title: AppStrings.deleteCollectionTitle,
-      message: AppStrings.deleteCollectionConfirm.tr(namedArgs: {'title': item.traderName}),
+      message: linkedAmountValue == null
+          ? AppStrings.deleteCollectionConfirm.tr(
+              namedArgs: {'title': item.traderName},
+            )
+          : '${AppStrings.deleteCollectionWithOutgoingConfirm.tr(namedArgs: {'title': item.traderName})} $linkedAmount',
       confirmText: AppStrings.delete,
       isDanger: true,
     );
@@ -205,7 +246,12 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           .deleteCollection(item.id, farmId);
       if (deleted && parentContext.mounted) {
         parentContext.read<OutgoingsCubit>().loadOutgoings(farmId);
-        AppNotification.showSuccess(parentContext, AppStrings.collectionDeleted);
+        AppNotification.showSuccess(
+          parentContext,
+          linkedAmountValue == null
+              ? AppStrings.collectionDeleted
+              : '${AppStrings.collectionDeletedWithOutgoing} $linkedAmount',
+        );
       }
     }
   }
