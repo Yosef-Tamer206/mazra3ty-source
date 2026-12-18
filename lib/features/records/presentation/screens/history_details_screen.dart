@@ -1080,10 +1080,12 @@ class _HistoryDetailsScreenState extends State<HistoryDetailsScreen> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
+        Expanded(
+            child: Text(
           label,
           style: AppTextStyles.bodyMedium.copyWith(color: c.textSecondary),
         ),
+          ),
         Text(
           value,
           style: AppTextStyles.bodyLarge.copyWith(
@@ -1123,9 +1125,11 @@ class _HistoryDetailsScreenState extends State<HistoryDetailsScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(
+          Flexible(
+            child: Text(
             label,
             style: AppTextStyles.bodyMedium.copyWith(color: tone),
+          ),
           ),
           const SizedBox(width: AppSizes.p12),
           Text(
@@ -1361,7 +1365,8 @@ class _HistoryDetailsScreenState extends State<HistoryDetailsScreen> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
+                      Expanded(
+            child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
@@ -1379,6 +1384,7 @@ class _HistoryDetailsScreenState extends State<HistoryDetailsScreen> {
                           ),
                         ],
                       ),
+          ),
                       Text(
                         AppFormatters.formatCurrency(amount),
                         style: AppTextStyles.titleMedium.copyWith(
@@ -1414,12 +1420,14 @@ class _HistoryDetailsScreenState extends State<HistoryDetailsScreen> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
+                      Expanded(
+            child: Text(
                         title,
                         style: AppTextStyles.bodyLarge.copyWith(
                           color: c.textPrimary,
                         ),
                       ),
+          ),
                       Text(
                         AppFormatters.formatCurrency(amount),
                         style: AppTextStyles.titleMedium.copyWith(
@@ -1486,7 +1494,8 @@ class _HistoryDetailsScreenState extends State<HistoryDetailsScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
+          Expanded(
+            child: Text(
             AppStrings.rowCagesCount.tr(
               namedArgs: {'row': '${index + 1}', 'count': '$count'},
             ),
@@ -1494,6 +1503,7 @@ class _HistoryDetailsScreenState extends State<HistoryDetailsScreen> {
               color: c.textPrimary,
               fontWeight: FontWeight.w600,
             ),
+          ),
           ),
           Text(
             '${AppFormatters.formatNumber(weight)} كجم',
