@@ -172,6 +172,21 @@ class _UserScope extends StatelessWidget {
             localizationsDelegates: context.localizationDelegates,
             navigatorKey: appNavigatorKey,
             scaffoldMessengerKey: NotificationService.messengerKey,
+            // Every screen is laid out for a phone. A very large system font
+            // would break the fixed-height chrome, so the app follows the
+            // phone's setting up to 1.3x and stops there.
+            builder: (context, child) {
+              final mq = MediaQuery.of(context);
+              return MediaQuery(
+                data: mq.copyWith(
+                  textScaler: mq.textScaler.clamp(
+                    minScaleFactor: 0.9,
+                    maxScaleFactor: 1.3,
+                  ),
+                ),
+                child: child ?? const SizedBox.shrink(),
+              );
+            },
             home: const AppGate(),
             onGenerateRoute: AppRouter.onGenerateRoute,
           );
