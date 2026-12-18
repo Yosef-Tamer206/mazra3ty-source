@@ -84,7 +84,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
+                  Expanded(
+            child: Row(
                     children: [
                       Container(
                         padding: const EdgeInsets.all(AppSizes.p6),
@@ -99,15 +100,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         ),
                       ),
                       const SizedBox(width: AppSizes.p8),
-                      Text(
+                      Flexible(child: Text(
                         AppStrings.appTitle,
                         style: AppTextStyles.titleMedium.copyWith(
                           fontWeight: FontWeight.bold,
                           color: context.appColors.primaryDark,
                         ),
-                      ),
+                      )),
                     ],
                   ),
+          ),
                   AnimatedOpacity(
                     duration: AppSizes.durationFast,
                     opacity: isLastPage ? 0.0 : 1.0,
