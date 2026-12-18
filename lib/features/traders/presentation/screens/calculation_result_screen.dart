@@ -251,7 +251,8 @@ class _CalculationResultScreenState extends State<CalculationResultScreen> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
+        Expanded(
+            child: Text(
           title,
           style: isBold
               ? AppTextStyles.titleMedium.copyWith(
@@ -262,6 +263,7 @@ class _CalculationResultScreenState extends State<CalculationResultScreen> {
                   color: c.textSecondary,
                 ),
         ),
+          ),
         Text(
           value,
           style: isBold
