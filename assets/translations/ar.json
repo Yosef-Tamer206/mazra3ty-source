@@ -516,5 +516,20 @@
   "theme_pink": "الوردي",
   "theme_grey": "الرمادي",
   "theme_darkBlue": "الداكن الأزرق",
-  "theme_navy": "الموساوية"
+  "theme_navy": "الموساوية",
+  "notifTitle": "الإشعارات",
+  "notifReadAll": "قراءة الكل",
+  "notifEmpty": "لا توجد إشعارات",
+  "notifLoadError": "تعذر تحميل الإشعارات. تأكد من الاتصال بالإنترنت.",
+  "notifActionError": "تعذر تنفيذ الطلب. تأكد من الاتصال بالإنترنت وحاول مرة أخرى.",
+  "notifApprove": "موافقة",
+  "notifReject": "رفض",
+  "notifApproved": "تمت الموافقة",
+  "notifRejected": "تم الرفض",
+  "notifMarkReadFailed": "تعذر تعليم الإشعار كمقروء. حاول مرة أخرى.",
+  "notifReadAllFailed": "تعذر تعليم الإشعارات كمقروءة. حاول مرة أخرى.",
+  "notifNow": "الآن",
+  "notifMinutesAgo": "منذ {n} دقيقة",
+  "notifHoursAgo": "منذ {n} ساعة",
+  "notifDaysAgo": "منذ {n} يوم"
 }
