@@ -531,5 +531,7 @@
   "notifNow": "الآن",
   "notifMinutesAgo": "منذ {n} دقيقة",
   "notifHoursAgo": "منذ {n} ساعة",
-  "notifDaysAgo": "منذ {n} يوم"
+  "notifDaysAgo": "منذ {n} يوم",
+  "deleteCollectionWithOutgoingConfirm": "هل أنت متأكد من حذف تحصيل \"{title}\"؟ سيُحذف معه المصروف التلقائي المرتبط به:",
+  "collectionDeletedWithOutgoing": "تم حذف التحصيل ومعه المصروف التلقائي:"
 }
