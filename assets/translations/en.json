@@ -531,5 +531,7 @@
   "notifNow": "now",
   "notifMinutesAgo": "{n} min ago",
   "notifHoursAgo": "{n} h ago",
-  "notifDaysAgo": "{n} d ago"
+  "notifDaysAgo": "{n} d ago",
+  "deleteCollectionWithOutgoingConfirm": "Delete the collection for \"{title}\"? Its linked automatic expense will be deleted with it:",
+  "collectionDeletedWithOutgoing": "Collection deleted, and its automatic expense with it:"
 }
