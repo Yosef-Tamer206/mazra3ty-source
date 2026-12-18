@@ -10,6 +10,7 @@ import '../../../../core/utils/error_messages.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../data/datasources/remote/supabase_data_source.dart';
 import '../../../../shared/widgets/app_custom_app_bar.dart';
+import '../../../../shared/widgets/app_error_state.dart';
 
 /// One accountant's page: their account, when they joined this farm, who added
 /// them, and what they have done in the farm so far.
@@ -88,16 +89,15 @@ class _MemberProfileScreenState extends State<MemberProfileScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppSizes.p24),
-                    child: Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: AppTextStyles.bodyMedium
-                          .copyWith(color: c.textSecondary),
-                    ),
-                  ),
+              ? AppErrorState(
+                  message: _error,
+                  onRetry: () {
+                    setState(() {
+                      _error = null;
+                      _loading = true;
+                    });
+                    _load();
+                  },
                 )
               : ListView(
                   padding: const EdgeInsets.all(AppSizes.p16),
