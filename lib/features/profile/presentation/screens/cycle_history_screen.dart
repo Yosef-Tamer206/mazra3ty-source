@@ -180,12 +180,14 @@ class _CycleHistoryScreenState extends State<CycleHistoryScreen> {
                       children: [
                         Row(
                           children: [
-                            Text(
+                            Expanded(
+            child: Text(
                               AppStrings.cycleNumber
                                   .replaceAll('{n}', '${cy.cycleNo}'),
                               style: theme.textTheme.titleMedium
                                   ?.copyWith(fontWeight: FontWeight.bold),
                             ),
+          ),
                             if (cy.wasCurrent) ...[
                               const SizedBox(width: AppSizes.p8),
                               Container(
