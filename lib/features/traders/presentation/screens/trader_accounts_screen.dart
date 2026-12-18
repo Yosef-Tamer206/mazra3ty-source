@@ -458,13 +458,15 @@ class _TraderAccountsScreenState extends State<TraderAccountsScreen>
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
+                Expanded(
+            child: Text(
                   widget.trader.name,
                   style: AppTextStyles.titleMedium.copyWith(
                     fontWeight: FontWeight.bold,
                     color: c.textPrimary,
                   ),
                 ),
+          ),
                 if (!showVehicleInput && widget.trader.vehicleNumber.isNotEmpty)
                   Text(
                     'سيارة: ${widget.trader.vehicleNumber}',
@@ -555,13 +557,15 @@ class _TraderAccountsScreenState extends State<TraderAccountsScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
+              Expanded(
+            child: Text(
                 '${AppStrings.totalCages}: ${AppFormatters.formatNumber(_totalCages)}',
                 style: AppTextStyles.titleSmall.copyWith(
                   fontWeight: FontWeight.bold,
                   color: c.primary,
                 ),
               ),
+          ),
               Text(
                 '${AppStrings.totalWeight}: ${AppFormatters.formatNumber(_totalWeight)} كجم',
                 style: AppTextStyles.titleSmall.copyWith(
