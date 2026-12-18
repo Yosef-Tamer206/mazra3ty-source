@@ -516,5 +516,20 @@
   "theme_pink": "Pink",
   "theme_grey": "Grey",
   "theme_darkBlue": "Dark blue",
-  "theme_navy": "Navy and gold"
+  "theme_navy": "Navy and gold",
+  "notifTitle": "Notifications",
+  "notifReadAll": "Read all",
+  "notifEmpty": "No notifications",
+  "notifLoadError": "Could not load notifications. Check your connection.",
+  "notifActionError": "Could not complete the request. Check your connection and try again.",
+  "notifApprove": "Approve",
+  "notifReject": "Reject",
+  "notifApproved": "Approved",
+  "notifRejected": "Rejected",
+  "notifMarkReadFailed": "Could not mark the notification as read. Try again.",
+  "notifReadAllFailed": "Could not mark the notifications as read. Try again.",
+  "notifNow": "now",
+  "notifMinutesAgo": "{n} min ago",
+  "notifHoursAgo": "{n} h ago",
+  "notifDaysAgo": "{n} d ago"
 }
