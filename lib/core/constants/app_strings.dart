@@ -611,4 +611,21 @@ abstract class AppStrings {
   static String get opsCount => 'opsCount'.tr();
   static String get noSavedDays => 'noSavedDays'.tr();
   static String get cycleCurrentNo => 'cycleCurrentNo'.tr();
+
+  // Notifications
+  static String get notifTitle => 'notifTitle'.tr();
+  static String get notifReadAll => 'notifReadAll'.tr();
+  static String get notifEmpty => 'notifEmpty'.tr();
+  static String get notifLoadError => 'notifLoadError'.tr();
+  static String get notifActionError => 'notifActionError'.tr();
+  static String get notifApprove => 'notifApprove'.tr();
+  static String get notifReject => 'notifReject'.tr();
+  static String get notifApproved => 'notifApproved'.tr();
+  static String get notifRejected => 'notifRejected'.tr();
+  static String get notifMarkReadFailed => 'notifMarkReadFailed'.tr();
+  static String get notifReadAllFailed => 'notifReadAllFailed'.tr();
+  static String get notifNow => 'notifNow'.tr();
+  static String get notifMinutesAgo => 'notifMinutesAgo'.tr();
+  static String get notifHoursAgo => 'notifHoursAgo'.tr();
+  static String get notifDaysAgo => 'notifDaysAgo'.tr();
 }
