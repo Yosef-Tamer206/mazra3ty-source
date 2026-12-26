@@ -75,6 +75,20 @@ class _VoiceEntryState extends State<VoiceEntry> {
   }
 
   Future<void> _onTap() async {
+    // With a Gemini key saved, the mic opens the spoken conversation; without
+    // one the app keeps the offline commands it already has.
+    if (!_listening && !_handling) {
+      final key = await AssistantKeyStore.read();
+      if (!mounted) return;
+      if (key != null) {
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const AssistantScreen(),
+          ),
+        );
+        return;
+      }
+    }
     if (_listening) {
       await _recognizer.stop();
       return;
