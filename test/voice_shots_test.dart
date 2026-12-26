@@ -29,6 +29,14 @@ void main() {
     try {
       await _loadFont('Cairo', 'assets/fonts/Cairo-Regular.ttf');
       await _loadFont('Cairo', 'assets/fonts/Cairo-Bold.ttf');
+      // Without this every icon draws as an empty box.
+      final root = Platform.environment['FLUTTER_ROOT'];
+      if (root != null) {
+        await _loadFont(
+          'MaterialIcons',
+          '$root/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+        );
+      }
     } catch (_) {}
   });
 
