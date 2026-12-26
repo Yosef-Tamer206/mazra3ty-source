@@ -107,3 +107,39 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "APK_LINK=$LINK" >> "$GITHUB_OUTPUT"
           echo "APK download: $LINK"
+
+      - name: Publish the download site
+        # Firebase Hosting, free plan: the page in site/ plus the APK that was
+        # just built, so the public link always serves the newest version.
+        # Needs two repo secrets; without them the step is skipped and the rest
+        # of the build is unaffected.
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FIREBASE_SERVICE_ACCOUNT:-}" ] || [ -z "${FIREBASE_PROJECT_ID:-}" ]; then
+            echo "No Firebase credentials in this repo yet; skipping the download site."
+            exit 0
+          fi
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$APK" || { echo "APK missing at $APK"; exit 1; }
+          mkdir -p site
+          cp "$APK" site/app-release.apk
+          VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
+          python3 - "$VERSION" "$(date -u '+%Y-%m-%d')" <<'PY'
+          import json, sys
+          version, day = sys.argv[1], sys.argv[2]
+          with open('site/version.json', 'w', encoding='utf-8') as f:
+              json.dump({'version': version, 'date': day}, f, ensure_ascii=False)
+          print('version.json:', version, day)
+          PY
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-sa.json"
+          npm install --global firebase-tools > /dev/null 2>&1
+          GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-sa.json" \
+            firebase deploy --only hosting --project "$FIREBASE_PROJECT_ID" --non-interactive
+          {
+            echo "### Download site"
+            echo ""
+            echo "https://$FIREBASE_PROJECT_ID.web.app"
+          } >> "$GITHUB_STEP_SUMMARY"
