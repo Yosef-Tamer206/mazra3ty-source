@@ -216,7 +216,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
           _error = null;
         });
       case LiveState.closed:
-        setState(() => _status = 'الجلسة قفلت');
+        setState(() {
+          _status = 'الجلسة قفلت';
+          _error = note ?? 'الجلسة قفلت من غير سبب واضح. جرب تاني.';
+        });
       case LiveState.failed:
         setState(() {
           _status = 'مش شغال';
@@ -538,7 +541,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   ?.copyWith(color: theme.colorScheme.primary),
             ),
           ),
-          if (_key != null)
+          if (_key != null && _error == null)
             TextButton(
               onPressed: _forgetKey,
               child: const Text('تغيير المفتاح'),
@@ -567,6 +570,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
             onPressed: _retry,
             child: const Text('جرب تاني'),
           ),
+          if (_key != null)
+            TextButton(
+              onPressed: _forgetKey,
+              child: const Text('المفتاح'),
+            ),
         ],
       ),
     );
