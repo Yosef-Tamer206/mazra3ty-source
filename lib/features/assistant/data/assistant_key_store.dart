@@ -11,14 +11,27 @@ class AssistantKeyStore {
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
 
   static Future<String?> read() async {
-    final value = await _storage.read(key: _name);
-    if (value == null) return null;
-    final trimmed = value.trim();
-    return trimmed.isEmpty ? null : trimmed;
+    try {
+      final value = await _storage.read(key: _name);
+      if (value == null) return null;
+      final trimmed = value.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    } catch (_) {
+      // A device without the keystore reads as "no key yet" instead of
+      // breaking the mic.
+      return null;
+    }
   }
 
-  static Future<void> save(String key) =>
-      _storage.write(key: _name, value: key.trim());
+  static Future<void> save(String key) async {
+    await _storage.write(key: _name, value: key.trim());
+  }
 
-  static Future<void> clear() => _storage.delete(key: _name);
+  static Future<void> clear() async {
+    try {
+      await _storage.delete(key: _name);
+    } catch (_) {
+      // Nothing stored, nothing to clear.
+    }
+  }
 }
