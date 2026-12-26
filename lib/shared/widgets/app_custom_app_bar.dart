@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../core/constants/app_sizes.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/app_theme_extension.dart';
+import '../../features/voice/domain/voice_intent.dart';
 import '../../features/voice/presentation/voice_header_action.dart';
 
 class AppCustomAppBar extends StatelessWidget implements PreferredSizeWidget {
@@ -16,6 +17,13 @@ class AppCustomAppBar extends StatelessWidget implements PreferredSizeWidget {
   final bool showBackButton;
   final VoidCallback? onBackPressed;
   final bool isRootTab;
+
+  /// Inner screens that take voice commands show the same mic the tabs have.
+  final bool showVoice;
+
+  /// The screen's own voice handler, when it fills its fields itself.
+  final void Function(VoiceIntent)? onVoiceIntent;
+
   final PreferredSizeWidget? bottom;
 
   const AppCustomAppBar({
@@ -28,6 +36,8 @@ class AppCustomAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.showBackButton = true,
     this.onBackPressed,
     this.isRootTab = false,
+    this.showVoice = false,
+    this.onVoiceIntent,
     this.bottom,
   });
 
@@ -180,7 +190,8 @@ class AppCustomAppBar extends StatelessWidget implements PreferredSizeWidget {
                           children: [
                             // The mic lives in the green header on the five
                             // root tabs, beside the bell.
-                            if (isRootTab) const VoiceHeaderAction(),
+                            if (isRootTab || showVoice)
+                              VoiceHeaderAction(onIntent: onVoiceIntent),
                             ...?actions?.map((action) {
                               return Padding(
                                 padding: const EdgeInsets.symmetric(
