@@ -34,7 +34,9 @@ class _Bubble {
 
 class _AssistantScreenState extends State<AssistantScreen> {
   final TextEditingController _keyController = TextEditingController();
-  final AudioRecorder _recorder = AudioRecorder();
+  // Built on first use: the plugin touches the platform, and the screen must
+  // draw (and the tests must run) before any microphone exists.
+  AudioRecorder? _recorder;
   final List<_Bubble> _bubbles = [];
 
   GeminiLiveClient? _client;
@@ -55,14 +57,19 @@ class _AssistantScreenState extends State<AssistantScreen> {
   @override
   void dispose() {
     _micSub?.cancel();
-    _recorder.dispose();
+    _recorder?.dispose();
     _client?.close();
     _keyController.dispose();
     super.dispose();
   }
 
   Future<void> _boot() async {
-    final key = await AssistantKeyStore.read();
+    String? key;
+    try {
+      key = await AssistantKeyStore.read();
+    } catch (_) {
+      key = null;
+    }
     if (!mounted) return;
     if (key == null) {
       setState(() {
@@ -172,12 +179,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   Future<void> _startMic() async {
     try {
-      if (!await _recorder.hasPermission()) {
+      final recorder = _recorder ??= AudioRecorder();
+      if (!await recorder.hasPermission()) {
         if (!mounted) return;
         setState(() => _error = 'المايك مقفول. افتح إذن المايك للتطبيق.');
         return;
       }
-      final stream = await _recorder.startStream(
+      final stream = await recorder.startStream(
         const RecordConfig(
           encoder: AudioEncoder.pcm16bits,
           sampleRate: 16000,
