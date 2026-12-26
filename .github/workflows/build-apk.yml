@@ -122,6 +122,13 @@ jobs:
           fi
           APK=build/app/outputs/flutter-apk/app-release.apk
           test -s "$APK" || { echo "APK missing at $APK"; exit 1; }
+          SIZE=$(stat -c%s "$APK")
+          MAX=$((40 * 1024 * 1024))
+          if [ "$SIZE" -gt "$MAX" ]; then
+            echo "APK is $SIZE bytes, over the 40 MB the free bucket can host."
+            exit 1
+          fi
+          echo "APK size: $SIZE bytes"
           curl -fsS -X POST \
             "$SUPABASE_URL/storage/v1/object/mazra3ty-downloads/app-release.apk" \
             -H "Authorization: Bearer $SUPABASE_SERVICE_KEY" \
