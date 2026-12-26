@@ -1,0 +1,140 @@
+/// The result of reading one spoken sentence.
+///
+/// The parser never invents a value: anything it could not read stays null and
+/// is listed in [missing], so the UI can ask instead of guessing.
+enum VoiceIntentType {
+  addTrader,
+  addWeight,
+  addCollection,
+  addOutgoing,
+  navigate,
+  openTrader,
+  unsupported, // delete / edit / questions in stage 1
+  unknown,
+}
+
+/// A destination the user asked for.
+enum VoiceTarget {
+  home,
+  outgoings,
+  collections,
+  history,
+  profile,
+  traders,
+  addTrader,
+  addCollection,
+  addOutgoing,
+  addWeight,
+}
+
+/// A trader as the parser needs to see it.
+class VoiceTrader {
+  final String id;
+  final String name;
+  final int displayNumber;
+  final double remaining;
+
+  const VoiceTrader({
+    required this.id,
+    required this.name,
+    this.displayNumber = 0,
+    this.remaining = 0,
+  });
+}
+
+class VoiceIntent {
+  final VoiceIntentType type;
+
+  /// Exactly what the recogniser produced, shown back to the user untouched.
+  final String rawText;
+
+  final String? traderName;
+  final String? traderId;
+  final int? traderNumber;
+  final double? remainingBefore;
+
+  /// Money in EGP.
+  final double? amount;
+
+  /// Weight in kilograms.
+  final double? weightKg;
+
+  /// Free text (the reason on an outgoing, for example).
+  final String? note;
+
+  final VoiceTarget? target;
+  final DateTime? date;
+
+  /// Filled when more than one trader matched: the user picks one.
+  final List<VoiceTrader> candidates;
+
+  /// Slot names still needed before this can be confirmed.
+  final List<String> missing;
+
+  /// Why an [VoiceIntentType.unsupported] or [VoiceIntentType.unknown] result
+  /// came back, in the user's language.
+  final String? problem;
+
+  const VoiceIntent({
+    required this.type,
+    required this.rawText,
+    this.traderName,
+    this.traderId,
+    this.traderNumber,
+    this.remainingBefore,
+    this.amount,
+    this.weightKg,
+    this.note,
+    this.target,
+    this.date,
+    this.candidates = const [],
+    this.missing = const [],
+    this.problem,
+  });
+
+  bool get isActionable =>
+      type != VoiceIntentType.unknown && type != VoiceIntentType.unsupported;
+
+  /// Navigation has no side effect, so it does not need a confirmation step.
+  /// Everything that writes does.
+  bool get needsConfirmation =>
+      isActionable &&
+      type != VoiceIntentType.navigate &&
+      type != VoiceIntentType.openTrader;
+
+  bool get isComplete =>
+      isActionable && missing.isEmpty && candidates.length <= 1;
+
+  VoiceIntent copyWith({
+    VoiceIntentType? type,
+    String? traderName,
+    String? traderId,
+    int? traderNumber,
+    double? remainingBefore,
+    double? amount,
+    double? weightKg,
+    String? note,
+    VoiceTarget? target,
+    DateTime? date,
+    List<VoiceTrader>? candidates,
+    List<String>? missing,
+    String? problem,
+  }) {
+    return VoiceIntent(
+      type: type ?? this.type,
+      rawText: rawText,
+      traderName: traderName ?? this.traderName,
+      traderId: traderId ?? this.traderId,
+      traderNumber: traderNumber ?? this.traderNumber,
+      remainingBefore: remainingBefore ?? this.remainingBefore,
+      amount: amount ?? this.amount,
+      weightKg: weightKg ?? this.weightKg,
+      note: note ?? this.note,
+      target: target ?? this.target,
+      date: date ?? this.date,
+      candidates: candidates ?? this.candidates,
+      missing: missing ?? this.missing,
+      problem: problem ?? this.problem,
+    );
+  }
+}
