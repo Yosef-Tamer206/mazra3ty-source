@@ -54,6 +54,10 @@ class VoiceActions {
         );
         return;
 
+      case VoiceIntentType.setRow:
+        // Handled by the screen that owns the row; nothing to route to.
+        return;
+
       case VoiceIntentType.addOutgoing:
       case VoiceIntentType.unsupported:
       case VoiceIntentType.unknown:
