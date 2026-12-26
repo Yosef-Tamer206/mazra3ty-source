@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mazra3ty/core/theme/app_theme.dart';
 import 'package:mazra3ty/features/voice/domain/voice_intent.dart';
+import 'package:mazra3ty/features/voice/domain/voice_parser.dart';
 import 'package:mazra3ty/features/voice/presentation/voice_commands_screen.dart';
 import 'package:mazra3ty/features/voice/presentation/voice_confirm_sheet.dart';
 import 'package:mazra3ty/features/voice/presentation/voice_listening_card.dart';
@@ -107,17 +108,26 @@ void main() {
           alignment: Alignment.bottomCenter,
           child: VoiceConfirmSheet(
             intent: const VoiceIntent(
-              type: VoiceIntentType.addWeight,
-              rawText: 'ضيف وزن ٢٥٠ كيلو لأحمد',
-              traderName: 'أحمد',
-              traderId: 'trader-1',
-              weightKg: 250,
+              type: VoiceIntentType.addTrader,
+              rawText: 'عايزك تضيف تاجر باسم محمد احمد ورقم العربيه اربع اصفر',
+              traderName: 'محمد احمد',
+              vehicleNumber: 'اربع اصفر',
             ),
           ),
         ),
       ),
       '3-confirm',
     );
+  });
+
+  test('the plate is split out of the name he said', () {
+    final intent = VoiceParser.parse(
+      'عايزك تضيف تاجر باسم محمد احمد ورقم العربيه اربع اصفر',
+      traders: const [],
+    );
+    expect(intent.type, VoiceIntentType.addTrader);
+    expect(intent.traderName, 'محمد احمد');
+    expect(intent.vehicleNumber, 'اربع اصفر');
   });
 
   testWidgets('4 the command list', (tester) async {
