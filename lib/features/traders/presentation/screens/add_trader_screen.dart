@@ -17,7 +17,14 @@ class AddTraderScreen extends StatefulWidget {
   /// Filled when a voice command already said the trader's name.
   final String? initialName;
 
-  const AddTraderScreen({super.key, this.initialName});
+  /// Filled when he also said the car plate in the same sentence.
+  final String? initialVehicle;
+
+  const AddTraderScreen({
+    super.key,
+    this.initialName,
+    this.initialVehicle,
+  });
 
   @override
   State<AddTraderScreen> createState() => _AddTraderScreenState();
@@ -36,6 +43,10 @@ class _AddTraderScreenState extends State<AddTraderScreen> {
     super.initState();
     final name = widget.initialName?.trim();
     if (name != null && name.isNotEmpty) _nameController.text = name;
+    final vehicle = widget.initialVehicle?.trim();
+    if (vehicle != null && vehicle.isNotEmpty) {
+      _vehicleController.text = vehicle;
+    }
   }
 
   @override
