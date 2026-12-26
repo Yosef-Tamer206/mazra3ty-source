@@ -46,6 +46,7 @@ abstract class AppRouter {
         return _buildPageRoute(
           AddTraderScreen(
             initialName: addTraderArgs['initialName'] as String?,
+            initialVehicle: addTraderArgs['initialVehicle'] as String?,
           ),
           settings,
         );
