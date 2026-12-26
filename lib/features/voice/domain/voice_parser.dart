@@ -29,6 +29,9 @@ class VoiceParser {
   static const List<String> _weightWords = [
     'وزن', 'وزنه', 'اوزان', 'وزنات', 'كيلو', 'كجم', 'كيلوجرام', 'طن',
   ];
+  static const List<String> _cageWords = [
+    'اقفاص', 'قفص', 'قفاص', 'اقفاصه', 'صندوق', 'صناديق',
+  ];
   static const List<String> _collectionWords = [
     'تحصيل', 'تحصيلات', 'قبض', 'سدد', 'دفع', 'استلمت',
   ];
@@ -145,13 +148,32 @@ class VoiceParser {
       );
     }
 
-    final hasWeight = words.any(_weightWords.contains);
+    final hasWeight = _hasWord(words, _weightWords);
+    final hasCages = _hasWord(words, _cageWords);
     final hasCollection = words.any(_collectionWords.contains);
     final hasTraderWord = words.any(_traderWords.contains);
     final hasOutgoing = words.any(_outgoingWords.contains);
     final number = _numberIn(words);
     final trader = _matchTrader(text, traders);
     final date = _dateOf(words, today);
+
+    // On the trader account screen the values are said on their own, with no
+    // trader name and no add verb: "الأقفاص ٤". That fills the row he is
+    // looking at, so it gets its own intent instead of opening a form.
+    if (hasCages && !isAdd && !hasTraderWord) {
+      final cages = _numberAfter(words, _cageWords);
+      final weight = hasWeight ? _numberAfter(words, _weightWords) : null;
+      return VoiceIntent(
+        type: VoiceIntentType.setRow,
+        rawText: raw,
+        traderName:
+            trader.matches.length == 1 ? trader.matches.first.name : null,
+        traderId: trader.matches.length == 1 ? trader.matches.first.id : null,
+        weightKg: weight,
+        cageCount: cages?.round(),
+        missing: <String>[if (cages == null) 'عدد الأقفاص'],
+      );
+    }
 
     if (isAdd || hasTraderWord || hasWeight || hasCollection) {
       // A name is required when the sentence is about a trader as a record.
@@ -367,6 +389,33 @@ class VoiceParser {
       return DateTime(y.year, y.month, y.day);
     }
     return null;
+  }
+
+  /// A word from [list], with or without the definite article, so "الوزن"
+  /// finds the same entry as "وزن".
+  static bool _hasWord(List<String> words, List<String> list) {
+    for (final w in words) {
+      if (list.contains(w)) return true;
+      if (w.length > 3 && w.startsWith('ال') && list.contains(w.substring(2))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// The number said right after [key], falling back to the first number in
+  /// the sentence when the number came before the word.
+  static double? _numberAfter(List<String> words, List<String> key) {
+    final i = words.indexWhere(
+      (w) =>
+          key.contains(w) ||
+          (w.length > 3 && w.startsWith('ال') && key.contains(w.substring(2))),
+    );
+    if (i >= 0 && i + 1 < words.length) {
+      final after = _numberIn(words.sublist(i + 1));
+      if (after != null) return after;
+    }
+    return _numberIn(words);
   }
 
   /// Digits first, then the spoken-number scan.
