@@ -24,6 +24,9 @@ class AppCustomAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// The screen's own voice handler, when it fills its fields itself.
   final void Function(VoiceIntent)? onVoiceIntent;
 
+  /// The record the screen already shows, so the mic does not ask for it.
+  final VoiceTrader? voiceContextTrader;
+
   final PreferredSizeWidget? bottom;
 
   const AppCustomAppBar({
@@ -38,6 +41,7 @@ class AppCustomAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.isRootTab = false,
     this.showVoice = false,
     this.onVoiceIntent,
+    this.voiceContextTrader,
     this.bottom,
   });
 
@@ -192,7 +196,10 @@ class AppCustomAppBar extends StatelessWidget implements PreferredSizeWidget {
                             // The mic lives in the green header on the five
                             // root tabs, beside the bell.
                             if (isRootTab || showVoice)
-                              VoiceHeaderAction(onIntent: onVoiceIntent),
+                              VoiceHeaderAction(
+                                onIntent: onVoiceIntent,
+                                contextTrader: voiceContextTrader,
+                              ),
                             ...?actions?.map((action) {
                               return Padding(
                                 padding: const EdgeInsets.symmetric(
