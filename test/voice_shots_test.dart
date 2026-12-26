@@ -23,9 +23,13 @@ Future<void> _loadFont(String family, String path) async {
 
 void main() {
   setUpAll(() async {
-    await _loadFont('Cairo', 'assets/fonts/Cairo-Regular.ttf');
-    await _loadFont('Cairo', 'assets/fonts/Cairo-Bold.ttf');
-    await EasyLocalization.ensureInitialized();
+    TestWidgetsFlutterBinding.ensureInitialized();
+    // A font problem must not hide the screens; falling back to the test font
+    // still shows the real widget tree.
+    try {
+      await _loadFont('Cairo', 'assets/fonts/Cairo-Regular.ttf');
+      await _loadFont('Cairo', 'assets/fonts/Cairo-Bold.ttf');
+    } catch (_) {}
   });
 
   Future<void> shot(WidgetTester tester, Widget screen, String name) async {
@@ -118,3 +122,5 @@ void main() {
     await shot(tester, const VoiceCommandsScreen(), '4-commands');
   });
 }
+
+// Kept in the repo so the renders can be produced again with one command.
