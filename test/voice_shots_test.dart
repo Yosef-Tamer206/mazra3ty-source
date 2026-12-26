@@ -3,7 +3,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mazra3ty/domain/entities/trader_entity.dart';
+import 'package:mazra3ty/domain/repositories/farm_repository.dart';
+import 'package:mazra3ty/domain/repositories/trader_repository.dart';
+import 'package:mazra3ty/features/traders/cubit/traders_cubit.dart';
+import 'package:mazra3ty/features/traders/presentation/screens/trader_accounts_screen.dart';
 import 'package:mazra3ty/core/theme/app_theme.dart';
 import 'package:mazra3ty/features/voice/domain/voice_intent.dart';
 import 'package:mazra3ty/features/voice/domain/voice_parser.dart';
@@ -11,6 +17,18 @@ import 'package:mazra3ty/features/voice/presentation/voice_commands_screen.dart'
 import 'package:mazra3ty/features/voice/presentation/voice_confirm_sheet.dart';
 import 'package:mazra3ty/features/voice/presentation/voice_listening_card.dart';
 import 'package:mazra3ty/shared/widgets/app_custom_app_bar.dart';
+
+/// The screen reads its draft from the repository; the shot needs it to come
+/// back empty, nothing else.
+class _EmptyTraderRepo implements TraderRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => Future.value(null);
+}
+
+class _EmptyFarmRepo implements FarmRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => Future.value(null);
+}
 
 /// Renders the real voice widgets with the app's own theme and the app's own
 /// Cairo font, so the pictures show the actual UI instead of a drawing.
@@ -128,6 +146,45 @@ void main() {
     expect(intent.type, VoiceIntentType.addTrader);
     expect(intent.traderName, 'محمد احمد');
     expect(intent.vehicleNumber, 'اربع اصفر');
+  });
+
+  test('the row values are read on their own', () {
+    final cages = VoiceParser.parse('الأقفاص ٤', traders: const []);
+    expect(cages.type, VoiceIntentType.setRow);
+    expect(cages.cageCount, 4);
+
+    final weight = VoiceParser.parse('الوزن ٢٥٠', traders: const []);
+    expect(weight.type, VoiceIntentType.addWeight);
+    expect(weight.weightKg, 250);
+
+    final both = VoiceParser.parse('الوزن ٢٥٠ والأقفاص ٤', traders: const []);
+    expect(both.type, VoiceIntentType.setRow);
+    expect(both.weightKg, 250);
+    expect(both.cageCount, 4);
+  });
+
+  testWidgets('5 the trader account screen carries the mic', (tester) async {
+    final cubit = TradersCubit(
+      traderRepository: _EmptyTraderRepo(),
+      farmRepository: _EmptyFarmRepo(),
+    );
+    await shot(
+      tester,
+      BlocProvider<TradersCubit>.value(
+        value: cubit,
+        child: TraderAccountsScreen(
+          trader: TraderEntity(
+            id: 'trader-1',
+            farmId: 'farm-1',
+            name: 'محمد احمد',
+            vehicleNumber: 'اربع اصفر',
+            createdAt: DateTime(2026, 12, 1),
+            updatedAt: DateTime(2026, 12, 1),
+          ),
+        ),
+      ),
+      '5-trader-account',
+    );
   });
 
   testWidgets('4 the command list', (tester) async {
