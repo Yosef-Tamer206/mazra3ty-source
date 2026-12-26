@@ -21,10 +21,15 @@ class VoiceEntry extends StatefulWidget {
   /// What to do with a finished, confirmed intent.
   final Future<void> Function(VoiceIntent intent) onIntent;
 
+  /// The record the current screen already shows (the trader whose account is
+  /// open). Filled, the sentence does not have to name it.
+  final VoiceTrader? contextTrader;
+
   const VoiceEntry({
     super.key,
     required this.traders,
     required this.onIntent,
+    this.contextTrader,
   });
 
   @override
@@ -171,7 +176,11 @@ class _VoiceEntryState extends State<VoiceEntry> {
   }
 
   Future<void> _finish(String text) async {
-    final intent = VoiceParser.parse(text, traders: widget.traders());
+    final parsed = VoiceParser.parse(text, traders: widget.traders());
+    final contextTrader = widget.contextTrader;
+    final intent = contextTrader == null
+        ? parsed
+        : parsed.bindToTrader(contextTrader);
 
     if (intent.type == VoiceIntentType.addOutgoing) {
       // Parsed, deliberately not wired yet: stage 1 covers trader, weight,
@@ -187,7 +196,8 @@ class _VoiceEntryState extends State<VoiceEntry> {
     }
 
     if (intent.type == VoiceIntentType.unknown ||
-        intent.type == VoiceIntentType.unsupported) {
+        intent.type == VoiceIntentType.unsupported ||
+        (intent.problem != null && !intent.isComplete)) {
       _putOverlay(VoiceProblemCard(
         icon: Icons.help_outline_rounded,
         title: intent.problem ?? 'مفهمتش الأمر ده',
