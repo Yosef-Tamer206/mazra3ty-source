@@ -1,0 +1,37 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../traders/cubit/traders_cubit.dart';
+import '../../traders/cubit/traders_state.dart';
+import '../domain/voice_intent.dart';
+import 'voice_actions.dart';
+import 'voice_entry.dart';
+
+/// The mic in the green header. Drop this into AppCustomAppBar's actions and
+/// every tab gets it, because every tab uses that app bar.
+class VoiceHeaderAction extends StatelessWidget {
+  const VoiceHeaderAction({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return VoiceEntry(
+      traders: () {
+        final state = context.read<TradersCubit>().state;
+        if (state is TradersLoaded) {
+          return [
+            for (var i = 0; i < state.traders.length; i++)
+              VoiceTrader(
+                id: state.traders[i].id,
+                name: state.traders[i].name,
+                // The list position is what the cards show; pass the real
+                // display number instead if the app keeps one.
+                displayNumber: i + 1,
+              ),
+          ];
+        }
+        return const <VoiceTrader>[];
+      },
+      onIntent: (intent) => VoiceActions.handle(context, intent),
+    );
+  }
+}
