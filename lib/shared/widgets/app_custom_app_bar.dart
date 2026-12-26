@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../core/constants/app_sizes.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/app_theme_extension.dart';
+import '../../features/voice/presentation/voice_header_action.dart';
 
 class AppCustomAppBar extends StatelessWidget implements PreferredSizeWidget {
   final String title;
@@ -172,20 +173,26 @@ class AppCustomAppBar extends StatelessWidget implements PreferredSizeWidget {
                         ),
                       ),
 
-                      if (actions != null && actions!.isNotEmpty)
+                      if (isRootTab ||
+                          (actions != null && actions!.isNotEmpty))
                         Row(
                           mainAxisSize: MainAxisSize.min,
-                          children: actions!.map((action) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4.0,
-                              ),
-                              child: DefaultTextStyle.merge(
-                                style: const TextStyle(color: Colors.white),
-                                child: action,
-                              ),
-                            );
-                          }).toList(),
+                          children: [
+                            // The mic lives in the green header on the five
+                            // root tabs, beside the bell.
+                            if (isRootTab) const VoiceHeaderAction(),
+                            ...?actions?.map((action) {
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4.0,
+                                ),
+                                child: DefaultTextStyle.merge(
+                                  style: const TextStyle(color: Colors.white),
+                                  child: action,
+                                ),
+                              );
+                            }).toList(),
+                          ],
                         )
                       else if (displayBack)
                         const SizedBox(width: 46)
