@@ -14,7 +14,10 @@ import '../../cubit/traders_cubit.dart';
 import '../../cubit/traders_state.dart';
 
 class AddTraderScreen extends StatefulWidget {
-  const AddTraderScreen({super.key});
+  /// Filled when a voice command already said the trader's name.
+  final String? initialName;
+
+  const AddTraderScreen({super.key, this.initialName});
 
   @override
   State<AddTraderScreen> createState() => _AddTraderScreenState();
@@ -27,6 +30,13 @@ class _AddTraderScreenState extends State<AddTraderScreen> {
   // Set only when this screen asked for a save, so a plain refresh of the
   // list can never be mistaken for a successful add.
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final name = widget.initialName?.trim();
+    if (name != null && name.isNotEmpty) _nameController.text = name;
+  }
 
   @override
   void dispose() {
