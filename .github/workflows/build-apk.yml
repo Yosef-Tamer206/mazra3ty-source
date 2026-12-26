@@ -56,7 +56,13 @@ jobs:
           printf '%s\n' "${{ secrets.KEY_PROPERTIES }}" | sed "s|__STORE_FILE__|$RUNNER_TEMP/sign/mazra3ty-release.jks|" > android/key.properties
           test -s "$RUNNER_TEMP/sign/mazra3ty-release.jks"
           test -s android/key.properties
-      - run: flutter build apk --release --target-platform android-arm64
+      - name: Build the release APK
+        # The Gemini key is baked in from a repository secret, restricted in
+        # Google's console to this package and signing certificate. Without the
+        # secret the build still works; the app then asks for a key.
+        run: |
+          flutter build apk --release --target-platform android-arm64 \
+            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}"
       - name: Show output
         run: ls -l build/app/outputs/flutter-apk/ && sha256sum build/app/outputs/flutter-apk/app-release.apk
       - name: Verify APK signature
