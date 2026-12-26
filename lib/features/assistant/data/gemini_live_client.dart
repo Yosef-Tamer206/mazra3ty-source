@@ -70,6 +70,7 @@ class GeminiLiveClient {
 
   LiveSocket? _socket;
   StreamSubscription<dynamic>? _sub;
+  String _turnText = '';
   String? _resumeHandle;
   bool _disposed = false;
 
@@ -108,7 +109,10 @@ class GeminiLiveClient {
         'setup': {
           'model': model,
           'generationConfig': {
-            'responseModalities': ['AUDIO'],
+            // Text out, spoken by the phone's own voice. Audio out needs a PCM
+            // player, and the ones that fit would not build with this Android
+            // toolchain.
+            'responseModalities': ['TEXT'],
             'speechConfig': {
               'voiceConfig': {
                 'prebuiltVoiceConfig': {'voiceName': 'Aoede'},
@@ -197,6 +201,8 @@ class GeminiLiveClient {
         if (parts is List) {
           for (final part in parts) {
             if (part is! Map) continue;
+            final spoken = part['text'];
+            if (spoken is String && spoken.isNotEmpty) _turnText += spoken;
             final inline = part['inlineData'];
             if (inline is! Map) continue;
             final data = inline['data'];
@@ -205,6 +211,10 @@ class GeminiLiveClient {
             }
           }
         }
+      }
+      if (serverContent['turnComplete'] == true && _turnText.trim().isNotEmpty) {
+        onReply(_turnText.trim());
+        _turnText = '';
       }
       final heard = serverContent['inputTranscription'];
       if (heard is Map) {
