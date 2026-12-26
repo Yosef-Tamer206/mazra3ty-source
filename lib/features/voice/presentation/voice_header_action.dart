@@ -14,7 +14,10 @@ class VoiceHeaderAction extends StatelessWidget {
   /// handler here instead of letting the intent open another form.
   final void Function(VoiceIntent)? onIntent;
 
-  const VoiceHeaderAction({super.key, this.onIntent});
+  /// The trader whose screen this is, when the mic sits inside one.
+  final VoiceTrader? contextTrader;
+
+  const VoiceHeaderAction({super.key, this.onIntent, this.contextTrader});
 
   @override
   Widget build(BuildContext context) {
@@ -35,6 +38,7 @@ class VoiceHeaderAction extends StatelessWidget {
         }
         return const <VoiceTrader>[];
       },
+      contextTrader: contextTrader,
       onIntent: (intent) async {
         final handler = onIntent;
         if (handler != null) {
