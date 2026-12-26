@@ -44,7 +44,6 @@ Future<void> _loadFont(String family, String path) async {
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    await EasyLocalization.ensureInitialized();
     // A font problem must not hide the screens; falling back to the test font
     // still shows the real widget tree.
     try {
