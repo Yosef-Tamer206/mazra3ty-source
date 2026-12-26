@@ -14,6 +14,10 @@ abstract class LiveSocket {
   Stream<dynamic> get stream;
   void send(String text);
   Future<void> close();
+
+  /// Why the server hung up, when it said so.
+  int? get closeCode;
+  String? get closeReason;
 }
 
 class WebSocketLiveSocket implements LiveSocket {
@@ -31,6 +35,12 @@ class WebSocketLiveSocket implements LiveSocket {
   Future<void> close() async {
     await _channel.sink.close();
   }
+
+  @override
+  int? get closeCode => _channel.closeCode;
+
+  @override
+  String? get closeReason => _channel.closeReason;
 }
 
 /// One Gemini Live session over the plain WebSocket route
@@ -73,12 +83,47 @@ class GeminiLiveClient {
   String _turnText = '';
   String? _resumeHandle;
   bool _disposed = false;
+  bool _ready = false;
+  bool _minimal = false;
+  bool _failed = false;
 
   bool get isOpen => _socket != null && !_disposed;
 
-  Future<void> connect() async {
+  /// The setup frame. The first attempt asks for everything the session can
+  /// use; [minimal] is the retry that sends only what a session cannot open
+  /// without, for the case where one optional field is what the server refuses.
+  Map<String, dynamic> _setupFrame({required bool minimal}) {
+    final setup = <String, dynamic>{
+      'model': model,
+      'generationConfig': {
+        'responseModalities': ['TEXT'],
+      },
+      'systemInstruction': {
+        'parts': [
+          {'text': AssistantTools.systemInstruction},
+        ],
+      },
+      'tools': [
+        {'functionDeclarations': AssistantTools.declarations},
+      ],
+    };
+    if (minimal) return {'setup': setup};
+    setup['inputAudioTranscription'] = <String, dynamic>{};
+    setup['contextWindowCompression'] = {
+      'slidingWindow': <String, dynamic>{},
+    };
+    setup['sessionResumption'] = _resumeHandle == null
+        ? <String, dynamic>{}
+        : {'handle': _resumeHandle};
+    return {'setup': setup};
+  }
+
+  Future<void> connect({bool minimal = false}) async {
     await close();
     _disposed = false;
+    _ready = false;
+    _minimal = minimal;
+    _failed = false;
     onState(LiveState.connecting, null);
     try {
       final uri = Uri.parse('$_endpoint?key=$apiKey');
@@ -97,49 +142,30 @@ class GeminiLiveClient {
           } else if (text.contains('429')) {
             _fail('حد الاستخدام المجاني خلص دلوقتي. جرب بعد شوية.');
           } else {
-            _fail('الشبكة قطعت');
+            final short = text.length > 180 ? text.substring(0, 180) : text;
+            _fail('الاتصال فشل: $short');
           }
         },
         onDone: () {
-          if (!_disposed) onState(LiveState.closed, null);
+          if (_disposed || _failed) return;
+          final code = socket.closeCode;
+          final reason = socket.closeReason;
+          // A socket that closes before the setup completes means the server
+          // refused the session: try once more with the bare minimum.
+          if (!_ready && !_minimal) {
+            connect(minimal: true);
+            return;
+          }
+          onState(
+            LiveState.closed,
+            'الجلسة قفلت'
+            '${code == null ? '' : ' (كود $code)'}'
+            '${reason == null || reason.isEmpty ? '' : ': $reason'}',
+          );
         },
       );
 
-      final setup = <String, dynamic>{
-        'setup': {
-          'model': model,
-          'generationConfig': {
-            // Text out, spoken by the phone's own voice. Audio out needs a PCM
-            // player, and the ones that fit would not build with this Android
-            // toolchain.
-            'responseModalities': ['TEXT'],
-            'speechConfig': {
-              'voiceConfig': {
-                'prebuiltVoiceConfig': {'voiceName': 'Aoede'},
-              },
-              'languageCode': 'ar-EG',
-            },
-          },
-          'systemInstruction': {
-            'parts': [
-              {'text': AssistantTools.systemInstruction},
-            ],
-          },
-          'tools': [
-            {'functionDeclarations': AssistantTools.declarations},
-          ],
-          'inputAudioTranscription': <String, dynamic>{},
-          'outputAudioTranscription': <String, dynamic>{},
-          // Longer sessions than the 15-minute audio cap.
-          'contextWindowCompression': {
-            'slidingWindow': <String, dynamic>{},
-          },
-          'sessionResumption': _resumeHandle == null
-              ? <String, dynamic>{}
-              : {'handle': _resumeHandle},
-        },
-      };
-      socket.send(jsonEncode(setup));
+      socket.send(jsonEncode(_setupFrame(minimal: minimal)));
     } catch (error) {
       _fail('مش قادر أفتح الجلسة');
     }
@@ -189,7 +215,17 @@ class GeminiLiveClient {
 
   void _handle(Map<String, dynamic> message) {
     if (message.containsKey('setupComplete')) {
+      _ready = true;
       onState(LiveState.ready, null);
+      return;
+    }
+
+    final error = message['error'];
+    if (error is Map) {
+      final code = error['code']?.toString() ?? '';
+      final status = error['status']?.toString() ?? '';
+      final detail = error['message']?.toString() ?? '';
+      _fail('جوجل رفضت الجلسة ($code $status): $detail');
       return;
     }
 
@@ -285,7 +321,14 @@ class GeminiLiveClient {
 
   void _fail(String note) {
     if (_disposed) return;
-    onState(LiveState.failed, note);
+    if (!_ready && !_minimal) {
+      // Try the bare setup once before telling him it failed.
+      connect(minimal: true);
+      return;
+    }
+    _failed = true;
+    final attempt = _minimal ? 'المحاولة البسيطة' : 'المحاولة الأولى';
+    onState(LiveState.failed, '$note — $attempt');
   }
 
   Future<void> close() async {
