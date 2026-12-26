@@ -76,9 +76,10 @@
 <main>
   <div class="card">
     <a class="download" id="download"
-       href="https://utgqhvozyyriziamqeah.supabase.co/storage/v1/object/public/mazra3ty-downloads/app-release.apk"
-       rel="noopener">نزّل التطبيق</a>
-    <p class="wait" id="wait" hidden>النسخة الأولى بترفع دلوقتي. جرّب بعد دقيقتين.</p>
+       href="https://gofile.io/d/b5la4y9C"
+       rel="noopener" target="_blank">نزّل التطبيق</a>
+    <p class="wait" id="wait">ده لينك مؤقت للنسخة الحالية. لينك التحميل الثابت بيتظبط
+      دلوقتي وهياخد مكانه على نفس الصفحة.</p>
     <p class="meta">الإصدار <strong id="version">—</strong> · <span id="date">—</span></p>
     <p class="note">أندرويد · ملف APK مباشر · بدون حساب ولا اشتراك</p>
   </div>
@@ -94,21 +95,6 @@
 <footer>مزرعتي · آخر نسخة تتحدث تلقائيًا مع كل إصدار</footer>
 
 <script>
-  // The APK is served from storage, not from this page. Until the first upload
-  // lands the object answers 400, so the button says so instead of failing.
-  (function () {
-    var button = document.getElementById('download');
-    var wait = document.getElementById('wait');
-    fetch(button.href, { method: 'HEAD', cache: 'no-store' })
-      .then(function (response) {
-        if (!response.ok) throw new Error('not ready');
-      })
-      .catch(function () {
-        button.setAttribute('aria-disabled', 'true');
-        wait.hidden = false;
-      });
-  })();
-
   fetch('version.json', { cache: 'no-store' })
     .then(function (r) { return r.json(); })
     .then(function (data) {
