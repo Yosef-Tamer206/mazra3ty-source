@@ -114,6 +114,29 @@ class VoiceIntent {
       type != VoiceIntentType.navigate &&
       type != VoiceIntentType.openTrader;
 
+  /// On a screen that already knows the record (a trader's own account), the
+  /// sentence does not have to name it: bind it to the trader whose screen it
+  /// is. If he clearly named a different trader, say so instead of guessing.
+  VoiceIntent bindToTrader(VoiceTrader trader) {
+    if (type != VoiceIntentType.addWeight &&
+        type != VoiceIntentType.addCollection &&
+        type != VoiceIntentType.setRow) {
+      return this;
+    }
+    if (traderId != null && traderId != trader.id) {
+      return copyWith(
+        missing: const ['التاجر'],
+        problem: 'الأمر بيقول تاجر تاني، وأنت في حساب ${trader.name}',
+      );
+    }
+    return copyWith(
+      traderId: trader.id,
+      traderName: trader.name,
+      traderNumber: trader.displayNumber,
+      missing: missing.where((m) => m != 'التاجر').toList(),
+    );
+  }
+
   bool get isComplete =>
       isActionable && missing.isEmpty && candidates.length <= 1;
 
