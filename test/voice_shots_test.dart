@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mazra3ty/core/theme/app_theme.dart';
@@ -37,25 +37,20 @@ void main() {
     tester.view.devicePixelRatio = 2.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      EasyLocalization(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.lightTheme,
+        locale: const Locale('ar'),
         supportedLocales: const [Locale('ar'), Locale('en')],
-        path: 'assets/translations',
-        fallbackLocale: const Locale('ar'),
-        startLocale: const Locale('ar'),
-        child: Builder(
-          builder: (context) => MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: AppTheme.lightTheme,
-            locale: const Locale('ar'),
-            supportedLocales: const [Locale('ar'), Locale('en')],
-            localizationsDelegates: context.localizationDelegates,
-            home: screen,
-          ),
-        ),
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        home: screen,
       ),
     );
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 400));
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('../shots/$name.png'),
@@ -84,12 +79,11 @@ void main() {
       tester,
       Scaffold(
         backgroundColor: const Color(0xFFF3F7F4),
-        body: Align(
-          alignment: Alignment.topCenter,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: VoiceListeningCard(liveText: live, onClose: () {}),
-          ),
+        body: Stack(
+          children: [
+            const Positioned.fill(child: ColoredBox(color: Color(0xFFF3F7F4))),
+            VoiceListeningCard(liveText: live, onClose: () {}),
+          ],
         ),
       ),
       '2-listening',
