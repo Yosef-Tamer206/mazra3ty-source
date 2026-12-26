@@ -29,7 +29,10 @@ class VoiceActions {
         Navigator.pushNamed(
           context,
           AppRoutes.addTrader,
-          arguments: {'initialName': intent.traderName},
+          arguments: {
+            'initialName': intent.traderName,
+            'initialVehicle': intent.vehicleNumber,
+          },
         );
         return;
 
