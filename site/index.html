@@ -56,6 +56,11 @@
   .meta { color: var(--muted); font-size: .95rem; margin: 0 0 4px; }
   .meta strong { color: var(--ink); font-weight: 700; }
   .note { color: var(--muted); font-size: .9rem; margin: 14px 0 0; }
+  .wait { color: #8a5a00; font-size: .95rem; margin: 10px 0 0; }
+  .download[aria-disabled="true"] {
+    background: #9aa8a0;
+    pointer-events: none;
+  }
   h2 { font-size: 1.1rem; margin: 32px 0 10px; }
   ol { margin: 0; padding-inline-start: 1.3rem; color: var(--ink); }
   li { margin-bottom: 6px; }
@@ -70,7 +75,10 @@
 
 <main>
   <div class="card">
-    <a class="download" href="app-release.apk" download>نزّل التطبيق</a>
+    <a class="download" id="download"
+       href="https://utgqhvozyyriziamqeah.supabase.co/storage/v1/object/public/mazra3ty-downloads/app-release.apk"
+       rel="noopener">نزّل التطبيق</a>
+    <p class="wait" id="wait" hidden>النسخة الأولى بترفع دلوقتي. جرّب بعد دقيقتين.</p>
     <p class="meta">الإصدار <strong id="version">—</strong> · <span id="date">—</span></p>
     <p class="note">أندرويد · ملف APK مباشر · بدون حساب ولا اشتراك</p>
   </div>
@@ -86,6 +94,21 @@
 <footer>مزرعتي · آخر نسخة تتحدث تلقائيًا مع كل إصدار</footer>
 
 <script>
+  // The APK is served from storage, not from this page. Until the first upload
+  // lands the object answers 400, so the button says so instead of failing.
+  (function () {
+    var button = document.getElementById('download');
+    var wait = document.getElementById('wait');
+    fetch(button.href, { method: 'HEAD', cache: 'no-store' })
+      .then(function (response) {
+        if (!response.ok) throw new Error('not ready');
+      })
+      .catch(function () {
+        button.setAttribute('aria-disabled', 'true');
+        wait.hidden = false;
+      });
+  })();
+
   fetch('version.json', { cache: 'no-store' })
     .then(function (r) { return r.json(); })
     .then(function (data) {
