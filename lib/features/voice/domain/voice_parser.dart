@@ -391,26 +391,32 @@ class VoiceParser {
     return null;
   }
 
-  /// A word from [list], with or without the definite article, so "الوزن"
-  /// finds the same entry as "وزن".
-  static bool _hasWord(List<String> words, List<String> list) {
-    for (final w in words) {
-      if (list.contains(w)) return true;
-      if (w.length > 3 && w.startsWith('ال') && list.contains(w.substring(2))) {
-        return true;
-      }
+  /// The word as it was said, and the same word without a leading و and
+  /// without ال: "والأقفاص" has to find the entry "اقفاص".
+  static Set<String> _forms(String word) {
+    final forms = <String>{word};
+    var s = word;
+    if (s.length > 2 && s.startsWith('و')) {
+      s = s.substring(1);
+      forms.add(s);
     }
-    return false;
+    if (s.length > 3 && s.startsWith('ال')) {
+      forms.add(s.substring(2));
+    }
+    return forms;
   }
+
+  static bool _matches(String word, List<String> list) =>
+      _forms(word).any(list.contains);
+
+  /// A word from [list], however he attached the و or the ال to it.
+  static bool _hasWord(List<String> words, List<String> list) =>
+      words.any((w) => _matches(w, list));
 
   /// The number said right after [key], falling back to the first number in
   /// the sentence when the number came before the word.
   static double? _numberAfter(List<String> words, List<String> key) {
-    final i = words.indexWhere(
-      (w) =>
-          key.contains(w) ||
-          (w.length > 3 && w.startsWith('ال') && key.contains(w.substring(2))),
-    );
+    final i = words.indexWhere((w) => _matches(w, key));
     if (i >= 0 && i + 1 < words.length) {
       final after = _numberIn(words.sublist(i + 1));
       if (after != null) return after;
