@@ -335,7 +335,32 @@ class VoiceParser {
         found.add(t);
       }
     }
-    return _TraderMatch(found);
+    if (found.isNotEmpty) return _TraderMatch(found);
+
+    // He said one word of the name: "لأحمد" for "احمد وليد". Match on the
+    // name words he actually said, and stay ambiguous if two traders fit.
+    var bestHits = 0;
+    final partial = <VoiceTrader>[];
+    for (final t in traders) {
+      final tokens = _normalize(t.name)
+          .split(' ')
+          .where((w) => w.length >= 3)
+          .toList();
+      var hits = 0;
+      for (final token in tokens) {
+        if (text.contains(token)) hits++;
+      }
+      if (hits == 0) continue;
+      if (hits > bestHits) {
+        bestHits = hits;
+        partial
+          ..clear()
+          ..add(t);
+      } else if (hits == bestHits) {
+        partial.add(t);
+      }
+    }
+    return _TraderMatch(partial);
   }
 
   /// Splits "اسمه محمد احمد ورقم العربيه اربع اصفر" into a name and a plate.
