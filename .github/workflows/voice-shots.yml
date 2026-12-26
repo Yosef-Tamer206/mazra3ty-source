@@ -1,0 +1,32 @@
+name: voice-shots
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'test/voice_shots_test.dart'
+      - '.github/workflows/voice-shots.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.2
+      - run: flutter --version
+      - run: flutter pub get
+      - name: Render the voice screens
+        run: flutter test test/voice_shots_test.dart --update-goldens
+      - name: Commit the renders
+        run: |
+          git config user.name "voice-shots"
+          git config user.email "voice-shots@users.noreply.github.com"
+          git add shots
+          if git diff --cached --quiet; then echo "no new renders"; else
+            git commit -m "Voice: rendered shots [skip ci]"
+            git push
+          fi
