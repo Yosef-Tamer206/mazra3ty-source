@@ -385,6 +385,10 @@ class _TraderAccountsScreenState extends State<TraderAccountsScreen>
         title: '${AppStrings.traderAccountsTitle} - ${widget.trader.name}',
         showVoice: true,
         onVoiceIntent: _handleVoiceIntent,
+        voiceContextTrader: VoiceTrader(
+          id: widget.trader.id,
+          name: widget.trader.name,
+        ),
       ),
       body: Column(
         children: [
