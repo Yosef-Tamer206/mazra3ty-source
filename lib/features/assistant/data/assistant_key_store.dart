@@ -10,17 +10,22 @@ class AssistantKeyStore {
   static const String _name = 'gemini_api_key';
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
 
+  /// Baked in at build time with --dart-define=GEMINI_API_KEY=...
+  ///
+  /// The key is restricted in Google's console to this package and this
+  /// signing certificate, so a copy of the APK cannot use it anywhere else.
+  /// A key he pastes in the app overrides it.
+  static const String _builtIn = String.fromEnvironment('GEMINI_API_KEY');
+
   static Future<String?> read() async {
     try {
       final value = await _storage.read(key: _name);
-      if (value == null) return null;
-      final trimmed = value.trim();
-      return trimmed.isEmpty ? null : trimmed;
+      if (value != null && value.trim().isNotEmpty) return value.trim();
     } catch (_) {
-      // A device without the keystore reads as "no key yet" instead of
-      // breaking the mic.
-      return null;
+      // A device without the keystore falls through to the built-in key
+      // instead of breaking the mic.
     }
+    return _builtIn.isEmpty ? null : _builtIn;
   }
 
   static Future<void> save(String key) async {
