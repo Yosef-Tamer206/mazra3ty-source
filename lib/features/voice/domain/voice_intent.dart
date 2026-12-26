@@ -62,6 +62,10 @@ class VoiceIntent {
   /// Free text (the reason on an outgoing, for example).
   final String? note;
 
+  /// The car plate, when he says it with the trader's name. Kept apart from
+  /// [traderName] so the name field never swallows it.
+  final String? vehicleNumber;
+
   final VoiceTarget? target;
   final DateTime? date;
 
@@ -85,6 +89,7 @@ class VoiceIntent {
     this.amount,
     this.weightKg,
     this.note,
+    this.vehicleNumber,
     this.target,
     this.date,
     this.candidates = const [],
@@ -114,6 +119,7 @@ class VoiceIntent {
     double? amount,
     double? weightKg,
     String? note,
+    String? vehicleNumber,
     VoiceTarget? target,
     DateTime? date,
     List<VoiceTrader>? candidates,
@@ -130,6 +136,7 @@ class VoiceIntent {
       amount: amount ?? this.amount,
       weightKg: weightKg ?? this.weightKg,
       note: note ?? this.note,
+      vehicleNumber: vehicleNumber ?? this.vehicleNumber,
       target: target ?? this.target,
       date: date ?? this.date,
       candidates: candidates ?? this.candidates,
