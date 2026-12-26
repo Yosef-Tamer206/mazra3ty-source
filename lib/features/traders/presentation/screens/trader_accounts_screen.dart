@@ -19,6 +19,8 @@ import '../../../../shared/widgets/app_custom_app_bar.dart';
 import '../../../../shared/widgets/app_notification.dart';
 import '../../../../shared/widgets/confirmation_dialog.dart';
 import '../../cubit/traders_cubit.dart';
+import '../../../voice/domain/voice_intent.dart';
+import '../../../voice/presentation/voice_actions.dart';
 
 class AccountRowControllers {
   final TextEditingController cageController;
@@ -179,6 +181,43 @@ class _TraderAccountsScreenState extends State<TraderAccountsScreen>
         _rows.add(controllers);
       } else {
         _rows.first.weightController.text = text;
+      }
+    });
+  }
+
+  /// The mic on this screen fills the row he is looking at, after the same
+  /// confirmation sheet as everywhere else: "الوزن ٢٥٠" goes into the weight
+  /// cell and "الأقفاص ٤" into the crates cell of the first row.
+  void _handleVoiceIntent(VoiceIntent intent) {
+    switch (intent.type) {
+      case VoiceIntentType.addWeight:
+      case VoiceIntentType.setRow:
+        _fillRow(
+          weightKg: intent.weightKg,
+          cageCount: intent.cageCount,
+        );
+        return;
+
+      default:
+        // Anything else keeps its normal behaviour (navigation, forms).
+        VoiceActions.handle(context, intent);
+    }
+  }
+
+  void _fillRow({double? weightKg, int? cageCount}) {
+    if (!mounted || (weightKg == null && cageCount == null)) return;
+    setState(() {
+      if (_rows.isEmpty) {
+        final controllers = AccountRowControllers();
+        _attachRowListeners(controllers);
+        _rows.add(controllers);
+      }
+      final row = _rows.first;
+      if (weightKg != null) {
+        row.weightController.text = AppFormatters.formatNumber(weightKg);
+      }
+      if (cageCount != null) {
+        row.cageController.text = cageCount.toString();
       }
     });
   }
@@ -344,6 +383,8 @@ class _TraderAccountsScreenState extends State<TraderAccountsScreen>
     return Scaffold(
       appBar: AppCustomAppBar(
         title: '${AppStrings.traderAccountsTitle} - ${widget.trader.name}',
+        showVoice: true,
+        onVoiceIntent: _handleVoiceIntent,
       ),
       body: Column(
         children: [
