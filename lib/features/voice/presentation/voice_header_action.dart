@@ -35,13 +35,13 @@ class VoiceHeaderAction extends StatelessWidget {
         }
         return const <VoiceTrader>[];
       },
-      onIntent: (intent) {
+      onIntent: (intent) async {
         final handler = onIntent;
         if (handler != null) {
           handler(intent);
           return;
         }
-        VoiceActions.handle(context, intent);
+        await VoiceActions.handle(context, intent);
       },
     );
   }
