@@ -10,6 +10,7 @@ import 'package:mazra3ty/domain/entities/trader_entity.dart';
 import 'package:mazra3ty/domain/repositories/farm_repository.dart';
 import 'package:mazra3ty/domain/repositories/trader_repository.dart';
 import 'package:mazra3ty/features/traders/cubit/traders_cubit.dart';
+import 'package:mazra3ty/features/assistant/presentation/assistant_screen.dart';
 import 'package:mazra3ty/features/traders/presentation/screens/trader_accounts_screen.dart';
 import 'package:mazra3ty/core/theme/app_theme.dart';
 import 'package:mazra3ty/features/voice/domain/voice_intent.dart';
@@ -162,6 +163,14 @@ void main() {
         ),
       ),
       '6-confirm-in-trader',
+    );
+  });
+
+  testWidgets('7 the assistant asks for the key once', (tester) async {
+    await shotWithAppStrings(
+      tester,
+      const AssistantScreen(),
+      '7-assistant-key',
     );
   });
 
