@@ -64,6 +64,14 @@ jobs:
           APK=build/app/outputs/flutter-apk/app-release.apk
           BT=$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"/build-tools/* | tail -1)
           "$BT/apksigner" verify --print-certs "$APK" | head -6
+          # The signing certificate's SHA-1 is what an API key restriction is
+          # pinned to, so keep it where it can be read without digging in logs.
+          {
+            echo "### Signing certificate"
+            echo '```'
+            "$BT/apksigner" verify --print-certs "$APK" | grep -iE 'SHA-1|SHA-256|DN:' || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         # The artifact store has a storage quota and it has been hit; the gofile
         # link below is what actually gets handed over, so never let the upload
