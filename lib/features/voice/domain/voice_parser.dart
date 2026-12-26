@@ -1,5 +1,11 @@
 import 'voice_intent.dart';
 
+class _NameParts {
+  final String? name;
+  final String? plate;
+  const _NameParts(this.name, this.plate);
+}
+
 /// Reads one Egyptian-Arabic sentence into a [VoiceIntent].
 ///
 /// Deliberately a word list, not a model: it is free, it runs on the phone,
@@ -28,6 +34,12 @@ class VoiceParser {
   ];
   static const List<String> _outgoingWords = ['خارج', 'خوارج', 'مصروف', 'مصاريف'];
   static const List<String> _nameMarkers = ['اسمه', 'اسمها', 'باسم', 'اسم'];
+
+  /// Words that start the car plate when he says "ورقم العربيه اربع اصفر".
+  static const List<String> _plateMarkers = [
+    'رقم', 'ارقام', 'لوحه', 'لوحة', 'العربيه', 'العربية', 'عربيه', 'عربية',
+    'عربيته', 'السياره', 'السيارة', 'سياره', 'سيارة',
+  ];
 
   /// Numbers as Egyptians say them. Longest forms first is not needed: the
   /// scan is a straight lookup per word.
@@ -144,7 +156,8 @@ class VoiceParser {
     if (isAdd || hasTraderWord || hasWeight || hasCollection) {
       // A name is required when the sentence is about a trader as a record.
       if (hasTraderWord && !hasWeight && !hasCollection) {
-        final name = _nameAfterMarker(words) ??
+        final spoken = _nameAndPlate(words);
+        final name = spoken.name ??
             (trader.matches.length == 1 ? trader.matches.first.name : null);
         if (name == null || name.isEmpty) {
           return VoiceIntent(
@@ -158,6 +171,7 @@ class VoiceParser {
           type: VoiceIntentType.addTrader,
           rawText: raw,
           traderName: name,
+          vehicleNumber: spoken.plate,
         );
       }
 
@@ -300,6 +314,42 @@ class VoiceParser {
       }
     }
     return _TraderMatch(found);
+  }
+
+  /// Splits "اسمه محمد احمد ورقم العربيه اربع اصفر" into a name and a plate.
+  /// The name stops where a plate marker starts, and the plate keeps only what
+  /// he actually said after it.
+  static _NameParts _nameAndPlate(List<String> words) {
+    final markerIndex = words.indexWhere((w) => _nameMarkers.contains(w));
+    if (markerIndex < 0) return const _NameParts(null, null);
+
+    final nameWords = <String>[];
+    final plateWords = <String>[];
+    var inPlate = false;
+
+    for (var i = markerIndex + 1; i < words.length; i++) {
+      final w = words[i];
+      if (w.isEmpty) continue;
+      // "ورقم" is "رقم" with the joining و in front.
+      final bare = (w.startsWith('و') && w.length > 2) ? w.substring(1) : w;
+      final isMarker =
+          _plateMarkers.contains(w) || _plateMarkers.contains(bare);
+      if (!inPlate && isMarker) {
+        inPlate = true;
+        continue;
+      }
+      if (inPlate) {
+        if (isMarker) continue;
+        plateWords.add(bare);
+      } else {
+        nameWords.add(w);
+      }
+    }
+
+    return _NameParts(
+      nameWords.isEmpty ? null : nameWords.join(' '),
+      plateWords.isEmpty ? null : plateWords.join(' '),
+    );
   }
 
   static String? _nameAfterMarker(List<String> words) {
