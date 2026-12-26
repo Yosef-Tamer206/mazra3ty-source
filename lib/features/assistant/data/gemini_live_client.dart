@@ -87,7 +87,18 @@ class GeminiLiveClient {
       _socket = socket;
       _sub = socket.stream.listen(
         _onFrame,
-        onError: (Object error) => _fail('الشبكة قطعت'),
+        onError: (Object error) {
+          final text = error.toString();
+          if (text.contains('401') || text.contains('403')) {
+            // The baked-in key is dead or was restricted away.
+            _fail('مفتاح المساعد وقف شغال. هينزل تحديث بمفتاح جديد، '
+                'أو الصق مفتاحك من الإعدادات.');
+          } else if (text.contains('429')) {
+            _fail('حد الاستخدام المجاني خلص دلوقتي. جرب بعد شوية.');
+          } else {
+            _fail('الشبكة قطعت');
+          }
+        },
         onDone: () {
           if (!_disposed) onState(LiveState.closed, null);
         },
