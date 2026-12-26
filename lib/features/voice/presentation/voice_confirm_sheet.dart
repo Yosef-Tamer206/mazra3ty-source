@@ -223,6 +223,8 @@ class VoiceConfirmSheet extends StatelessWidget {
         return [
           _Row('العملية', 'إضافة تاجر'),
           _Row('الاسم', intent.traderName ?? '—'),
+          if (intent.vehicleNumber != null)
+            _Row('رقم العربية', intent.vehicleNumber!),
         ];
       case VoiceIntentType.addOutgoing:
         return [
