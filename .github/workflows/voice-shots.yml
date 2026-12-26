@@ -21,6 +21,10 @@ jobs:
       - run: flutter pub get
       - name: Render the voice screens
         run: flutter test test/voice_shots_test.dart --update-goldens
+      - name: Also write text copies of the renders
+        # So the images can be handed over as text and decoded anywhere.
+        run: |
+          for f in shots/*.png; do base64 -w0 "$f" > "$f.b64"; done
       - name: Commit the renders
         run: |
           git config user.name "voice-shots"
