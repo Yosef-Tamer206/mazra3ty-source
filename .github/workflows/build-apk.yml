@@ -65,10 +65,15 @@ jobs:
           BT=$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"/build-tools/* | tail -1)
           "$BT/apksigner" verify --print-certs "$APK" | head -6
       - uses: actions/upload-artifact@v4
+        # The artifact store has a storage quota and it has been hit; the gofile
+        # link below is what actually gets handed over, so never let the upload
+        # take the build down with it.
+        continue-on-error: true
         with:
           name: app-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Publish APK link
         id: gofile
         run: |
