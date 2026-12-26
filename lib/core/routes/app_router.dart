@@ -42,7 +42,13 @@ abstract class AppRouter {
         return _buildPageRoute(const MainShellScreen(), settings);
 
       case AppRoutes.addTrader:
-        return _buildPageRoute(const AddTraderScreen(), settings);
+        final addTraderArgs = (settings.arguments as Map?) ?? const {};
+        return _buildPageRoute(
+          AddTraderScreen(
+            initialName: addTraderArgs['initialName'] as String?,
+          ),
+          settings,
+        );
 
       case AppRoutes.traderAccounts:
         TraderEntity trader;
@@ -51,6 +57,7 @@ abstract class AppRouter {
         bool isExistingTraderNewTransaction = false;
         bool isEditingExistingTransaction = false;
         String? previousRecordId;
+        double? initialWeightKg;
 
         if (settings.arguments is TraderEntity) {
           trader = settings.arguments as TraderEntity;
@@ -67,6 +74,7 @@ abstract class AppRouter {
               map['isEditingExistingTransaction'] as bool? ??
                   (existingTransaction != null);
           previousRecordId = map['previousRecordId'] as String?;
+          initialWeightKg = (map['initialWeightKg'] as num?)?.toDouble();
           if (!isNewTraderFirstTransaction && !isEditingExistingTransaction) {
             isExistingTraderNewTransaction = true;
           }
@@ -82,6 +90,7 @@ abstract class AppRouter {
             isExistingTraderNewTransaction: isExistingTraderNewTransaction,
             isEditingExistingTransaction: isEditingExistingTransaction,
             previousRecordId: previousRecordId,
+            initialWeightKg: initialWeightKg,
           ),
           settings,
         );
@@ -150,7 +159,15 @@ abstract class AppRouter {
         );
 
       case AppRoutes.addCollection:
-        return _buildPageRoute(const AddCollectionScreen(), settings);
+        final addCollectionArgs = (settings.arguments as Map?) ?? const {};
+        return _buildPageRoute(
+          AddCollectionScreen(
+            initialAmount: (addCollectionArgs['initialAmount'] as num?)
+                ?.toDouble(),
+            initialTraderName: addCollectionArgs['initialTraderName'] as String?,
+          ),
+          settings,
+        );
 
       case AppRoutes.addOutgoing:
         return _buildPageRoute(const AddOutgoingScreen(), settings);
