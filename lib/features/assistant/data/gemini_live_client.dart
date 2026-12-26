@@ -126,7 +126,10 @@ class GeminiLiveClient {
     _failed = false;
     onState(LiveState.connecting, null);
     try {
-      final uri = Uri.parse('$_endpoint?key=$apiKey');
+      final key = apiKey.trim();
+      final uri = Uri.parse(
+        '$_endpoint?key=${Uri.encodeQueryComponent(key)}',
+      );
       final socket = socketFactory != null
           ? socketFactory!(uri)
           : WebSocketLiveSocket(WebSocketChannel.connect(uri));
