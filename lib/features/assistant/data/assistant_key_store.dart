@@ -25,7 +25,10 @@ class AssistantKeyStore {
       // A device without the keystore falls through to the built-in key
       // instead of breaking the mic.
     }
-    return _builtIn.isEmpty ? null : _builtIn;
+    // A secret pasted with a trailing newline would otherwise be sent as
+    // part of the key and Google would reject it as invalid.
+    final builtIn = _builtIn.trim();
+    return builtIn.isEmpty ? null : builtIn;
   }
 
   static Future<void> save(String key) async {
