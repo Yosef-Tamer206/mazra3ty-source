@@ -108,11 +108,32 @@ jobs:
           echo "APK_LINK=$LINK" >> "$GITHUB_OUTPUT"
           echo "APK download: $LINK"
 
+      - name: Upload the APK for the download page
+        # The public bucket serves the stable object path the page links to.
+        # Needs the service key secret; without it this step is skipped.
+        env:
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_URL: https://utgqhvozyyriziamqeah.supabase.co
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_SERVICE_KEY:-}" ]; then
+            echo "No storage key in this repo yet; skipping the APK upload."
+            exit 0
+          fi
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$APK" || { echo "APK missing at $APK"; exit 1; }
+          curl -fsS -X POST \
+            "$SUPABASE_URL/storage/v1/object/mazra3ty-downloads/app-release.apk" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_KEY" \
+            -H "x-upsert: true" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary "@$APK"
+          echo
+          echo "APK uploaded to the public bucket."
+
       - name: Publish the download site
-        # Firebase Hosting, free plan: the page in site/ plus the APK that was
-        # just built, so the public link always serves the newest version.
-        # Needs two repo secrets; without them the step is skipped and the rest
-        # of the build is unaffected.
+        # Firebase Hosting, free plan: the Arabic page plus the version file.
+        # Needs two repo secrets; without them the step is skipped.
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
@@ -122,10 +143,7 @@ jobs:
             echo "No Firebase credentials in this repo yet; skipping the download site."
             exit 0
           fi
-          APK=build/app/outputs/flutter-apk/app-release.apk
-          test -s "$APK" || { echo "APK missing at $APK"; exit 1; }
           mkdir -p site
-          cp "$APK" site/app-release.apk
           VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
           python3 - "$VERSION" "$(date -u '+%Y-%m-%d')" <<'PY'
           import json, sys
