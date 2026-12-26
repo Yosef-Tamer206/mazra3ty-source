@@ -24,13 +24,20 @@ class VoiceRecognizer {
   final SpeechToText _speech = SpeechToText();
   bool _initialised = false;
 
+  /// Set while a listen session is running: speech_to_text 7 reports errors
+  /// through initialize(), not through listen(), so the running session hands
+  /// its finish callback over here.
+  void Function(VoiceListenError error)? _onError;
+
   bool get isListening => _speech.isListening;
 
   Future<bool> ensureReady() async {
     if (_initialised) return true;
     try {
       _initialised = await _speech.initialize(
-        onError: (_) {},
+        onError: (SpeechRecognitionError error) {
+          _onError?.call(_mapError(error.errorMsg));
+        },
         onStatus: (_) {},
       );
     } catch (_) {
@@ -51,14 +58,16 @@ class VoiceRecognizer {
       return;
     }
 
-    VoiceListenError? failure;
     var finished = false;
 
     void finish(VoiceListenError? error) {
       if (finished) return;
       finished = true;
+      _onError = null;
       onDone(error);
     }
+
+    _onError = finish;
 
     try {
       await _speech.listen(
@@ -72,11 +81,7 @@ class VoiceRecognizer {
         ),
         onResult: (SpeechRecognitionResult result) {
           onText(result.recognizedWords, result.finalResult);
-          if (result.finalResult) finish(failure);
-        },
-        onError: (SpeechRecognitionError error) {
-          failure = _mapError(error.errorMsg);
-          finish(failure);
+          if (result.finalResult) finish(null);
         },
       );
     } catch (_) {
@@ -91,6 +96,7 @@ class VoiceRecognizer {
   }
 
   Future<void> cancel() async {
+    _onError = null;
     try {
       await _speech.cancel();
     } catch (_) {}
