@@ -10,7 +10,11 @@ import 'voice_entry.dart';
 /// The mic in the green header. Drop this into AppCustomAppBar's actions and
 /// every tab gets it, because every tab uses that app bar.
 class VoiceHeaderAction extends StatelessWidget {
-  const VoiceHeaderAction({super.key});
+  /// A screen that fills its own fields (the trader account screen) passes a
+  /// handler here instead of letting the intent open another form.
+  final void Function(VoiceIntent)? onIntent;
+
+  const VoiceHeaderAction({super.key, this.onIntent});
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +35,14 @@ class VoiceHeaderAction extends StatelessWidget {
         }
         return const <VoiceTrader>[];
       },
-      onIntent: (intent) => VoiceActions.handle(context, intent),
+      onIntent: (intent) {
+        final handler = onIntent;
+        if (handler != null) {
+          handler(intent);
+          return;
+        }
+        VoiceActions.handle(context, intent);
+      },
     );
   }
 }
