@@ -123,6 +123,48 @@ void main() {
     );
   }
 
+  test('inside a trader screen the trader is already known', () {
+    const ahmed = VoiceTrader(id: 't1', name: 'احمد وليد', displayNumber: 4);
+    final parsed = VoiceParser.parse(
+      'ضيف وزن 250 كيلو لأحمد',
+      traders: const [ahmed],
+    );
+    expect(parsed.type, VoiceIntentType.addWeight);
+    expect(parsed.weightKg, 250);
+
+    final bound = parsed.bindToTrader(ahmed);
+    expect(bound.missing, isEmpty);
+    expect(bound.traderId, 't1');
+    expect(bound.traderName, 'احمد وليد');
+
+    const other = VoiceTrader(id: 't2', name: 'محمود سيد');
+    final clash = VoiceParser.parse(
+      'ضيف وزن 250 كيلو لمحمود',
+      traders: const [ahmed, other],
+    ).bindToTrader(ahmed);
+    expect(clash.traderId, 't2');
+    expect(clash.missing, contains('التاجر'));
+  });
+
+  testWidgets('6 the sheet inside a trader account', (tester) async {
+    const ahmed = VoiceTrader(id: 't1', name: 'احمد وليد', displayNumber: 4);
+    final intent = VoiceParser.parse(
+      'ضيف وزن 250 كيلو لأحمد',
+      traders: const [ahmed],
+    ).bindToTrader(ahmed);
+    await shot(
+      tester,
+      Scaffold(
+        backgroundColor: const Color(0xFFF3F7F4),
+        body: Align(
+          alignment: Alignment.bottomCenter,
+          child: VoiceConfirmSheet(intent: intent),
+        ),
+      ),
+      '6-confirm-in-trader',
+    );
+  });
+
   testWidgets('1 the header with the mic', (tester) async {
     await shot(
       tester,
