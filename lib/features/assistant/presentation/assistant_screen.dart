@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_pcm_sound/flutter_pcm_sound.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:record/record.dart';
 
@@ -46,7 +46,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
   String? _error;
   bool _testingKey = false;
   bool _speaking = false;
-  bool _soundReady = false;
+  bool _ttsReady = false;
+  final FlutterTts _tts = FlutterTts();
 
   @override
   void initState() {
@@ -59,6 +60,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _micSub?.cancel();
     _recorder?.dispose();
     _client?.close();
+    _tts.stop();
     _keyController.dispose();
     super.dispose();
   }
@@ -134,12 +136,15 @@ class _AssistantScreenState extends State<AssistantScreen> {
   Future<void> _startSession() async {
     final key = _key;
     if (key == null) return;
-    await _prepareSound();
+    await _prepareVoice();
     final client = GeminiLiveClient(
       apiKey: key,
-      onAudio: _playAudio,
+      onAudio: (_) {},
       onHeard: (text) => _addBubble(_Bubble(true, text)),
-      onReply: (text) => _addBubble(_Bubble(false, text)),
+      onReply: (text) {
+        _addBubble(_Bubble(false, text));
+        _speak(text);
+      },
       onTool: _runTool,
       onState: _onLiveState,
     );
@@ -148,32 +153,33 @@ class _AssistantScreenState extends State<AssistantScreen> {
     await _startMic();
   }
 
-  Future<void> _prepareSound() async {
-    if (_soundReady) return;
+  /// The reply is spoken by the phone's own Arabic voice.
+  Future<void> _prepareVoice() async {
+    if (_ttsReady) return;
     try {
-      await FlutterPcmSound.setup(sampleRate: 24000, channelCount: 1);
-      await FlutterPcmSound.setFeedThreshold(2400);
-      FlutterPcmSound.setFeedCallback((remaining) {
-        if (remaining == 0 && mounted) setState(() => _speaking = false);
+      await _tts.setLanguage('ar-EG');
+      await _tts.setSpeechRate(0.5);
+      await _tts.awaitSpeakCompletion(true);
+      _tts.setCompletionHandler(() {
+        if (mounted) setState(() => _speaking = false);
       });
-      _soundReady = true;
+      _tts.setErrorHandler((_) {
+        if (mounted) setState(() => _speaking = false);
+      });
+      _ttsReady = true;
     } catch (_) {
-      _soundReady = false;
+      _ttsReady = false;
     }
   }
 
-  Future<void> _playAudio(Uint8List pcm) async {
-    if (!_soundReady) return;
-    if (!_speaking && mounted) setState(() => _speaking = true);
-    final samples = Int16List(pcm.length ~/ 2);
-    final view = ByteData.sublistView(pcm);
-    for (var i = 0; i < samples.length; i++) {
-      samples[i] = view.getInt16(i * 2, Endian.little);
-    }
+  Future<void> _speak(String text) async {
+    if (!_ttsReady || text.isEmpty) return;
     try {
-      await FlutterPcmSound.feed(PcmArrayInt16.fromList(samples.toList()));
+      if (mounted) setState(() => _speaking = true);
+      await _tts.stop();
+      await _tts.speak(text);
     } catch (_) {
-      // A dropped frame of audio is not worth interrupting him for.
+      if (mounted) setState(() => _speaking = false);
     }
   }
 
@@ -683,6 +689,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 
   Future<void> _closeSession() async {
+    await _tts.stop();
     await _micSub?.cancel();
     _micSub = null;
     await _client?.close();
