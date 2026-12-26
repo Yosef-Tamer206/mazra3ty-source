@@ -50,6 +50,9 @@ class TraderAccountsScreen extends StatefulWidget {
   final bool isEditingExistingTransaction;
   final String? previousRecordId;
 
+  /// Filled when a voice command already said the weight in kilograms.
+  final double? initialWeightKg;
+
   const TraderAccountsScreen({
     super.key,
     required this.trader,
@@ -58,6 +61,7 @@ class TraderAccountsScreen extends StatefulWidget {
     this.isExistingTraderNewTransaction = false,
     this.isEditingExistingTransaction = false,
     this.previousRecordId,
+    this.initialWeightKg,
   });
 
   @override
@@ -159,6 +163,24 @@ class _TraderAccountsScreenState extends State<TraderAccountsScreen>
     if (_rows.isEmpty) {
       _addNewRow();
     }
+    _seedSpokenWeight();
+  }
+
+  /// A spoken command can already carry the weight. Seed it after any draft has
+  /// been restored, so the form opens ready for him to check and save.
+  void _seedSpokenWeight() {
+    final kg = widget.initialWeightKg;
+    if (kg == null || kg <= 0 || !mounted) return;
+    final text = AppFormatters.formatNumber(kg);
+    setState(() {
+      if (_rows.isEmpty) {
+        final controllers = AccountRowControllers(weightText: text);
+        _attachRowListeners(controllers);
+        _rows.add(controllers);
+      } else {
+        _rows.first.weightController.text = text;
+      }
+    });
   }
 
   void _scheduleDraftSave() {
