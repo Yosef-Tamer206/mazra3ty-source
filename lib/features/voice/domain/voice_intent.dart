@@ -9,6 +9,9 @@ enum VoiceIntentType {
   addOutgoing,
   navigate,
   openTrader,
+
+  /// Row values said on the trader account screen ("الوزن ٢٥٠", "الأقفاص ٤").
+  setRow,
   unsupported, // delete / edit / questions in stage 1
   unknown,
 }
@@ -59,6 +62,9 @@ class VoiceIntent {
   /// Weight in kilograms.
   final double? weightKg;
 
+  /// Crates count on one account row.
+  final int? cageCount;
+
   /// Free text (the reason on an outgoing, for example).
   final String? note;
 
@@ -88,6 +94,7 @@ class VoiceIntent {
     this.remainingBefore,
     this.amount,
     this.weightKg,
+    this.cageCount,
     this.note,
     this.vehicleNumber,
     this.target,
@@ -118,6 +125,7 @@ class VoiceIntent {
     double? remainingBefore,
     double? amount,
     double? weightKg,
+    int? cageCount,
     String? note,
     String? vehicleNumber,
     VoiceTarget? target,
@@ -135,6 +143,7 @@ class VoiceIntent {
       remainingBefore: remainingBefore ?? this.remainingBefore,
       amount: amount ?? this.amount,
       weightKg: weightKg ?? this.weightKg,
+      cageCount: cageCount ?? this.cageCount,
       note: note ?? this.note,
       vehicleNumber: vehicleNumber ?? this.vehicleNumber,
       target: target ?? this.target,
