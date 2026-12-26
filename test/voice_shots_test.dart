@@ -180,7 +180,7 @@ void main() {
     expect(config['model'], 'models/gemini-4-live');
     expect(
       (config['generationConfig'] as Map)['responseModalities'],
-      ['AUDIO'],
+      ['TEXT'],
     );
     expect((config['tools'] as List).length, 1);
     expect(config.containsKey('contextWindowCompression'), isTrue);
@@ -198,18 +198,16 @@ void main() {
       'serverContent': {
         'modelTurn': {
           'parts': [
-            {
-              'inlineData': {'data': base64Encode([0, 1, 0, 1])},
-            },
+            {'text': 'تمام يا فندم، '},
+            {'text': 'سجلت 250 كيلو لأحمد وليد.'},
           ],
         },
-        'outputTranscription': {'text': 'تمام يا فندم'},
         'inputTranscription': {'text': 'ضيف وزن 250 كيلو لأحمد'},
+        'turnComplete': true,
       },
     });
     await Future<void>.delayed(Duration.zero);
-    expect(audio.length, 4);
-    expect(replies.single, 'تمام يا فندم');
+    expect(replies.single, 'تمام يا فندم، سجلت 250 كيلو لأحمد وليد.');
     expect(heard.single, 'ضيف وزن 250 كيلو لأحمد');
 
     socket.push({
