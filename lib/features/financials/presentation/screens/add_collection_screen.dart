@@ -18,7 +18,15 @@ import '../../cubit/outgoings_cubit.dart';
 import '../../cubit/collections_state.dart';
 
 class AddCollectionScreen extends StatefulWidget {
-  const AddCollectionScreen({super.key});
+  /// Filled when a voice command already said the amount and the trader.
+  final double? initialAmount;
+  final String? initialTraderName;
+
+  const AddCollectionScreen({
+    super.key,
+    this.initialAmount,
+    this.initialTraderName,
+  });
 
   @override
   State<AddCollectionScreen> createState() => _AddCollectionScreenState();
@@ -31,6 +39,19 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
   final _remainingController = TextEditingController();
   String _selectedPaymentMethod = AppStrings.cashAmount;
   bool _isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final name = widget.initialTraderName?.trim();
+    if (name != null && name.isNotEmpty) {
+      _traderNameController.text = name;
+    }
+    final amount = widget.initialAmount;
+    if (amount != null && amount > 0) {
+      _amountController.text = AppFormatters.formatNumber(amount);
+    }
+  }
 
   @override
   void dispose() {
