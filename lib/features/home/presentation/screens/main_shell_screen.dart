@@ -11,6 +11,7 @@ import '../../../records/presentation/screens/history_screen.dart';
 import '../../../traders/cubit/traders_cubit.dart';
 import '../../cubit/farm_cubit.dart';
 import '../../cubit/farm_state.dart';
+import '../../../voice/presentation/shell_tabs.dart';
 import 'home_screen.dart';
 
 class MainShellScreen extends StatefulWidget {
@@ -29,12 +30,23 @@ class _MainShellScreenState extends State<MainShellScreen>
   @override
   void initState() {
     super.initState();
+    ShellTabs.request.addListener(_onVoiceTab);
     WidgetsBinding.instance.addObserver(this);
     _refreshData();
   }
 
+  /// A spoken command can ask for a tab from any screen; the shell is the only
+  /// thing that can actually switch it.
+  void _onVoiceTab() {
+    final index = ShellTabs.request.value;
+    if (index == null || !mounted) return;
+    _onTabSelected(index);
+    ShellTabs.consume();
+  }
+
   @override
   void dispose() {
+    ShellTabs.request.removeListener(_onVoiceTab);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
