@@ -352,16 +352,6 @@ class VoiceParser {
     );
   }
 
-  static String? _nameAfterMarker(List<String> words) {
-    for (var i = 0; i < words.length; i++) {
-      if (_nameMarkers.contains(words[i]) && i + 1 < words.length) {
-        final rest = words.sublist(i + 1).where((w) => w.isNotEmpty).toList();
-        if (rest.isNotEmpty) return rest.join(' ');
-      }
-    }
-    return null;
-  }
-
   static String? _noteAfter(List<String> words) {
     final i = words.indexWhere((w) => ['بند', 'سبب', 'عشان', 'علشان'].contains(w));
     if (i >= 0 && i + 1 < words.length) return words.sublist(i + 1).join(' ');
