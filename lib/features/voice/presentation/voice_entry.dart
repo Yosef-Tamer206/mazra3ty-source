@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../assistant/data/assistant_key_store.dart';
+import '../../assistant/presentation/assistant_screen.dart';
 import '../domain/voice_intent.dart';
 import '../domain/voice_parser.dart';
 import '../domain/voice_recognizer.dart';
