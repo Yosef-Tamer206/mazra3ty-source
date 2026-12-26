@@ -64,6 +64,12 @@ class _FakeSocket implements LiveSocket {
     await _in.close();
   }
 
+  @override
+  int? get closeCode => null;
+
+  @override
+  String? get closeReason => null;
+
   void push(Map<String, dynamic> message) => _in.add(jsonEncode(message));
 }
 
