@@ -202,7 +202,7 @@ class VoiceConfirmSheet extends StatelessWidget {
       case VoiceIntentType.addWeight:
         return [
           _Row('العملية', 'إضافة وزن'),
-          _Row('التاجر', traderText),
+          if (trader != null) _Row('التاجر', traderText),
           _Row('الوزن', '${_money.format(intent.weightKg ?? 0)} كجم'),
           _Row('التاريخ', dateText),
           if (intent.remainingBefore != null)
@@ -225,6 +225,15 @@ class VoiceConfirmSheet extends StatelessWidget {
           _Row('الاسم', intent.traderName ?? '—'),
           if (intent.vehicleNumber != null)
             _Row('رقم العربية', intent.vehicleNumber!),
+        ];
+      case VoiceIntentType.setRow:
+        return [
+          _Row('العملية', 'إدخال في صف الحساب'),
+          if (trader != null) _Row('التاجر', traderText),
+          if (intent.weightKg != null)
+            _Row('الوزن', '${_money.format(intent.weightKg!)} كجم'),
+          if (intent.cageCount != null)
+            _Row('عدد الأقفاص', _money.format(intent.cageCount!)),
         ];
       case VoiceIntentType.addOutgoing:
         return [
