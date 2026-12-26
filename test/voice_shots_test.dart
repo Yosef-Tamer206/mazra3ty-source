@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
@@ -43,6 +44,7 @@ Future<void> _loadFont(String family, String path) async {
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
+    await EasyLocalization.ensureInitialized();
     // A font problem must not hide the screens; falling back to the test font
     // still shows the real widget tree.
     try {
@@ -78,6 +80,44 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 400));
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('../shots/$name.png'),
+    );
+  }
+
+
+  /// The real app bar and the real labels: easy_localization reads the app's
+  /// own Arabic file, so the render shows «حسابات التاجر» and not the key.
+  Future<void> shotWithAppStrings(
+    WidgetTester tester,
+    Widget screen,
+    String name,
+  ) async {
+    tester.view.physicalSize = const Size(780, 1688);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      EasyLocalization(
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        path: 'assets/translations',
+        fallbackLocale: const Locale('ar'),
+        startLocale: const Locale('ar'),
+        child: Builder(
+          builder: (context) => MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.lightTheme,
+            locale: const Locale('ar'),
+            supportedLocales: context.supportedLocales,
+            localizationsDelegates: context.localizationDelegates,
+            home: screen,
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < 24; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('../shots/$name.png'),
@@ -168,7 +208,7 @@ void main() {
       traderRepository: _EmptyTraderRepo(),
       farmRepository: _EmptyFarmRepo(),
     );
-    await shot(
+    await shotWithAppStrings(
       tester,
       BlocProvider<TradersCubit>.value(
         value: cubit,
