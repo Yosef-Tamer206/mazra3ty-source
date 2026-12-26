@@ -8,6 +8,31 @@ import '../domain/assistant_tools.dart';
 
 enum LiveState { idle, connecting, ready, closed, failed }
 
+/// The little bit of a socket the client needs. The app opens a real
+/// WebSocket; the tests hand in a fake one and check the frames.
+abstract class LiveSocket {
+  Stream<dynamic> get stream;
+  void send(String text);
+  Future<void> close();
+}
+
+class WebSocketLiveSocket implements LiveSocket {
+  WebSocketLiveSocket(this._channel);
+
+  final WebSocketChannel _channel;
+
+  @override
+  Stream<dynamic> get stream => _channel.stream;
+
+  @override
+  void send(String text) => _channel.sink.add(text);
+
+  @override
+  Future<void> close() async {
+    await _channel.sink.close();
+  }
+}
+
 /// One Gemini Live session over the plain WebSocket route
 /// (BidiGenerateContent). Audio goes up as 16 kHz PCM and comes back as
 /// 24 kHz PCM; the model's tool calls come back here and are answered by the
@@ -21,6 +46,7 @@ class GeminiLiveClient {
     required this.onTool,
     required this.onState,
     this.model = 'models/gemini-4-live',
+    this.socketFactory,
   });
 
   static const String _endpoint =
@@ -38,12 +64,16 @@ class GeminiLiveClient {
   ) onTool;
   final void Function(LiveState state, String? note) onState;
 
-  WebSocketChannel? _channel;
+  /// How the socket is opened. The app uses the real one; the tests hand in a
+  /// fake so the protocol can be checked without a key.
+  final LiveSocket Function(Uri uri)? socketFactory;
+
+  LiveSocket? _socket;
   StreamSubscription<dynamic>? _sub;
   String? _resumeHandle;
   bool _disposed = false;
 
-  bool get isOpen => _channel != null && !_disposed;
+  bool get isOpen => _socket != null && !_disposed;
 
   Future<void> connect() async {
     await close();
@@ -51,9 +81,11 @@ class GeminiLiveClient {
     onState(LiveState.connecting, null);
     try {
       final uri = Uri.parse('$_endpoint?key=$apiKey');
-      final channel = WebSocketChannel.connect(uri);
-      _channel = channel;
-      _sub = channel.stream.listen(
+      final socket = socketFactory != null
+          ? socketFactory!(uri)
+          : WebSocketLiveSocket(WebSocketChannel.connect(uri));
+      _socket = socket;
+      _sub = socket.stream.listen(
         _onFrame,
         onError: (Object error) => _fail('الشبكة قطعت'),
         onDone: () {
@@ -92,16 +124,16 @@ class GeminiLiveClient {
               : {'handle': _resumeHandle},
         },
       };
-      channel.sink.add(jsonEncode(setup));
+      socket.send(jsonEncode(setup));
     } catch (error) {
       _fail('مش قادر أفتح الجلسة');
     }
   }
 
   void sendAudio(Uint8List pcm16k) {
-    final channel = _channel;
-    if (channel == null || _disposed) return;
-    channel.sink.add(jsonEncode({
+    final socket = _socket;
+    if (socket == null || _disposed) return;
+    socket.send(jsonEncode({
       'realtimeInput': {
         'audio': {
           'data': base64Encode(pcm16k),
@@ -112,9 +144,9 @@ class GeminiLiveClient {
   }
 
   void endAudio() {
-    final channel = _channel;
-    if (channel == null || _disposed) return;
-    channel.sink.add(jsonEncode({
+    final socket = _socket;
+    if (socket == null || _disposed) return;
+    socket.send(jsonEncode({
       'realtimeInput': {'audioStreamEnd': true},
     }));
   }
@@ -225,7 +257,7 @@ class GeminiLiveClient {
       });
     }
     if (responses.isEmpty || _disposed) return;
-    _channel?.sink.add(jsonEncode({
+    _socket?.send(jsonEncode({
       'toolResponse': {'functionResponses': responses},
     }));
   }
@@ -240,10 +272,10 @@ class GeminiLiveClient {
     final sub = _sub;
     _sub = null;
     await sub?.cancel();
-    final channel = _channel;
-    _channel = null;
+    final socket = _socket;
+    _socket = null;
     try {
-      await channel?.sink.close();
+      await socket?.close();
     } catch (_) {
       // A socket that is already gone is not an error worth showing him.
     }
