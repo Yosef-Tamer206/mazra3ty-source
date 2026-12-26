@@ -1,0 +1,120 @@
+import 'dart:io';
+
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mazra3ty/core/theme/app_theme.dart';
+import 'package:mazra3ty/features/voice/domain/voice_intent.dart';
+import 'package:mazra3ty/features/voice/presentation/voice_commands_screen.dart';
+import 'package:mazra3ty/features/voice/presentation/voice_confirm_sheet.dart';
+import 'package:mazra3ty/features/voice/presentation/voice_listening_card.dart';
+import 'package:mazra3ty/shared/widgets/app_custom_app_bar.dart';
+
+/// Renders the real voice widgets with the app's own theme and the app's own
+/// Cairo font, so the pictures show the actual UI instead of a drawing.
+/// Run with: flutter test test/voice_shots_test.dart --update-goldens
+Future<void> _loadFont(String family, String path) async {
+  final bytes = File(path).readAsBytesSync();
+  final loader = FontLoader(family)
+    ..addFont(Future.value(ByteData.view(bytes.buffer)));
+  await loader.load();
+}
+
+void main() {
+  setUpAll(() async {
+    await _loadFont('Cairo', 'assets/fonts/Cairo-Regular.ttf');
+    await _loadFont('Cairo', 'assets/fonts/Cairo-Bold.ttf');
+    await EasyLocalization.ensureInitialized();
+  });
+
+  Future<void> shot(WidgetTester tester, Widget screen, String name) async {
+    tester.view.physicalSize = const Size(780, 1688);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      EasyLocalization(
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        path: 'assets/translations',
+        fallbackLocale: const Locale('ar'),
+        startLocale: const Locale('ar'),
+        child: Builder(
+          builder: (context) => MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.lightTheme,
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: context.localizationDelegates,
+            home: screen,
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('../shots/$name.png'),
+    );
+  }
+
+  testWidgets('1 the header with the mic', (tester) async {
+    await shot(
+      tester,
+      Scaffold(
+        appBar: AppCustomAppBar(
+          title: 'الرئيسية',
+          subtitle: 'مزرعة الخير',
+          isRootTab: true,
+        ),
+        body: Container(color: const Color(0xFFF3F7F4)),
+      ),
+      '1-header-mic',
+    );
+  });
+
+  testWidgets('2 listening', (tester) async {
+    final live = ValueNotifier<String>('ضيف وزن ٢٥٠ كيلو لأحمد');
+    addTearDown(live.dispose);
+    await shot(
+      tester,
+      Scaffold(
+        backgroundColor: const Color(0xFFF3F7F4),
+        body: Align(
+          alignment: Alignment.topCenter,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: VoiceListeningCard(liveText: live, onClose: () {}),
+          ),
+        ),
+      ),
+      '2-listening',
+    );
+  });
+
+  testWidgets('3 the confirmation sheet', (tester) async {
+    await shot(
+      tester,
+      Scaffold(
+        backgroundColor: const Color(0xFFF3F7F4),
+        body: Align(
+          alignment: Alignment.bottomCenter,
+          child: VoiceConfirmSheet(
+            intent: const VoiceIntent(
+              type: VoiceIntentType.addWeight,
+              rawText: 'ضيف وزن ٢٥٠ كيلو لأحمد',
+              traderName: 'أحمد',
+              traderId: 'trader-1',
+              weightKg: 250,
+            ),
+          ),
+        ),
+      ),
+      '3-confirm',
+    );
+  });
+
+  testWidgets('4 the command list', (tester) async {
+    await shot(tester, const VoiceCommandsScreen(), '4-commands');
+  });
+}
