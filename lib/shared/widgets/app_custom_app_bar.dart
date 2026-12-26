@@ -184,6 +184,7 @@ class AppCustomAppBar extends StatelessWidget implements PreferredSizeWidget {
                       ),
 
                       if (isRootTab ||
+                          showVoice ||
                           (actions != null && actions!.isNotEmpty))
                         Row(
                           mainAxisSize: MainAxisSize.min,
