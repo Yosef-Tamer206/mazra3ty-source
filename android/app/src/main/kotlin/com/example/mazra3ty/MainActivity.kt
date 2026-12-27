@@ -4,6 +4,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Bundle
@@ -13,7 +14,10 @@ import android.os.SystemClock
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.LinkedBlockingQueue
+import kotlin.math.floor
 
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
@@ -25,7 +29,8 @@ class MainActivity : FlutterActivity() {
 
     // One conversation's numbers, so a stutter can be diagnosed from the phone
     // instead of guessed at: how evenly the audio arrived, how much was
-    // dropped, and how often the track ran dry.
+    // dropped, how often the track ran dry, how long the last chunk took to
+    // play out, and which rate the device actually took.
     private var chunks = 0
     private var bytesIn = 0L
     private var drops = 0
@@ -35,6 +40,7 @@ class MainActivity : FlutterActivity() {
     private var underrunsAtStart = 0
     private var bufferMs = 0L
     private var leadMs = 1000
+    private var deviceRate = 48000
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,7 +82,7 @@ class MainActivity : FlutterActivity() {
                             val gap = now - lastArrival
                             if (gap > maxGapMs) maxGapMs = gap
                             if (gap > 40) gapsOver40++
-                        if (gap > 500 && leadMs < 1500) leadMs = 1500
+                            if (gap > 500 && leadMs < 1500) leadMs = 1500
                         }
                         lastArrival = now
                         chunks++
@@ -105,14 +111,30 @@ class MainActivity : FlutterActivity() {
 
     private fun startTrack(sampleRate: Int) {
         stopTrack()
+        // The model speaks 24 kHz. Asking the device for a rate it does not run
+        // at leaves the conversion to the framework, chunk by chunk, which is
+        // heard as choppiness even while the track never runs dry. So the track
+        // runs at the device's own rate and the conversion happens here, once,
+        // continuously across chunks.
+        val native = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                getSystemService(AudioManager::class.java)
+                    ?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+                    ?.toIntOrNull() ?: 48000
+            } catch (_: Throwable) {
+                48000
+            }
+        } else {
+            48000
+        }
+        deviceRate = if (native in 8000..192000) native else 48000
         val minBuffer = AudioTrack.getMinBufferSize(
-            sampleRate,
+            deviceRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        // Half a second of room, so a jittery socket cannot starve the sink.
         // Two seconds of room: sized for the stalls the phone reported.
-        val reserve = sampleRate * 4
+        val reserve = deviceRate * 4
         val bufferSize = if (minBuffer > reserve) minBuffer else reserve
         val created = AudioTrack.Builder()
             .setAudioAttributes(
@@ -124,7 +146,7 @@ class MainActivity : FlutterActivity() {
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
+                    .setSampleRate(deviceRate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
@@ -143,30 +165,50 @@ class MainActivity : FlutterActivity() {
         } else {
             0
         }
-        bufferMs = if (sampleRate > 0) (bufferSize * 1000L / (sampleRate * 2L)) else 0L
+        bufferMs = if (deviceRate > 0) (bufferSize * 1000L / (deviceRate * 2L)) else 0L
         // The reserve is collected before the first sample plays. It starts at
         // one second and grows to 1.5 s for the rest of the session once the
         // network shows a hole longer than half a second.
-        val lead = sampleRate * 2 * leadMs / 1000
+        val lead = deviceRate * 2 * leadMs / 1000
+        val resampler = Resampler(sampleRate, deviceRate)
         writer = Thread {
+            var playing = false
+            var queued = 0
+            var written = 0L
+            val held = ArrayList<ShortArray>()
             try {
                 android.os.Process.setThreadPriority(
                     android.os.Process.THREAD_PRIORITY_AUDIO
                 )
-                var playing = false
-                var queued = 0
-                val held = ArrayList<ByteArray>()
                 while (true) {
                     val chunk = queue.take()
                     if (chunk.isEmpty()) {
-                        for (part in held) created.write(part, 0, part.size)
+                        for (part in held) {
+                            created.write(part, 0, part.size)
+                            written += part.size * 2L
+                        }
                         held.clear()
-                        if (!playing) {
+                        if (!playing && written > 0) {
                             created.play()
                             playing = true
                         }
-                        val current = track
-                        track = null
+                        // The reply is not over when the last chunk is written:
+                        // the track can still hold two seconds of it. Wait for
+                        // the head to pass the last frame, so whoever mutes the
+                        // microphone learns the truth, not the queue's view.
+                        var tailMs = 0L
+                        val frames = written / 2
+                        if (playing && frames > 0) {
+                            val startedAt = SystemClock.elapsedRealtime()
+                            while (true) {
+                                val head =
+                                    created.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                                if (head + 1 >= frames) break
+                                if (SystemClock.elapsedRealtime() - startedAt > 25000) break
+                                Thread.sleep(40)
+                            }
+                            tailMs = SystemClock.elapsedRealtime() - startedAt
+                        }
                         val underruns =
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                                 created.underrunCount - underrunsAtStart
@@ -181,35 +223,99 @@ class MainActivity : FlutterActivity() {
                             "underruns" to underruns,
                             "bytes" to bytesIn,
                             "bufferMs" to bufferMs,
-                            "leadMs" to leadMs
+                            "leadMs" to leadMs,
+                            "tailMs" to tailMs,
+                            "devRate" to deviceRate
                         )
-                        try {
-                            current?.stop()
-                        } catch (_: Exception) {
-                        }
-                        try {
-                            current?.release()
-                        } catch (_: Exception) {
-                        }
+                        track = null
+                        release(created)
                         main.post { channel?.invokeMethod("finished", stats) }
-                        return@Thread
+                        return
                     }
+                    val pcm = resampler.process(chunk)
+                    if (pcm.isEmpty()) continue
                     if (!playing) {
-                        held.add(chunk)
-                        queued += chunk.size
+                        held.add(pcm)
+                        queued += pcm.size * 2
                         if (queued >= lead) {
-                            for (part in held) created.write(part, 0, part.size)
+                            for (part in held) {
+                                created.write(part, 0, part.size)
+                                written += part.size * 2L
+                            }
                             held.clear()
                             created.play()
                             playing = true
                         }
                     } else {
-                        created.write(chunk, 0, chunk.size)
+                        created.write(pcm, 0, pcm.size)
+                        written += pcm.size * 2L
                     }
                 }
             } catch (_: InterruptedException) {
+                // A stop from the screen: it has already unmuted itself.
+            } catch (_: Throwable) {
+                // A released track must not take the app down with it.
+            } finally {
+                if (track === created) track = null
+                release(created)
             }
         }.also { it.start() }
+    }
+
+    /// 16-bit mono PCM from the model's rate to the rate the device runs at,
+    /// with the fractional position carried across chunks so there is no seam
+    /// at every chunk boundary.
+    private class Resampler(srcRate: Int, dstRate: Int) {
+        private val step = if (dstRate > 0) srcRate.toDouble() / dstRate else 1.0
+        private var previous = 0.0
+        private var pos = 0.0
+        private var primed = false
+
+        fun process(bytes: ByteArray): ShortArray {
+            val n = bytes.size / 2
+            if (n == 0) return ShortArray(0)
+            val src = ShortArray(n)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(src)
+            if (step == 1.0) {
+                previous = src[n - 1].toDouble()
+                primed = true
+                return src
+            }
+            fun at(k: Int): Double = when {
+                k < 0 -> if (primed) previous else src[0].toDouble()
+                k >= n -> src[n - 1].toDouble()
+                else -> src[k].toDouble()
+            }
+            val out = ArrayList<Short>(n + 2)
+            while (pos < n) {
+                val i = floor(pos).toInt()
+                val frac = pos - i
+                val a = at(i)
+                val b = at(i + 1)
+                val v = a + (b - a) * frac
+                out.add(v.coerceIn(-32768.0, 32767.0).toInt().toShort())
+                pos += step
+            }
+            pos -= n
+            previous = src[n - 1].toDouble()
+            primed = true
+            return out.toShortArray()
+        }
+    }
+
+    private fun release(created: AudioTrack) {
+        try {
+            created.pause()
+        } catch (_: Exception) {
+        }
+        try {
+            created.flush()
+        } catch (_: Exception) {
+        }
+        try {
+            created.release()
+        } catch (_: Exception) {
+        }
     }
 
     private fun stopTrack() {
@@ -218,18 +324,7 @@ class MainActivity : FlutterActivity() {
         writer?.interrupt()
         writer = null
         queue.clear()
-        try {
-            current?.pause()
-        } catch (_: Exception) {
-        }
-        try {
-            current?.flush()
-        } catch (_: Exception) {
-        }
-        try {
-            current?.release()
-        } catch (_: Exception) {
-        }
+        if (current != null) release(current)
     }
 
     override fun onDestroy() {
