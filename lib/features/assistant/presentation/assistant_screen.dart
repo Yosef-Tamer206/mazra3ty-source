@@ -236,10 +236,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
           echoCancel: true,
           noiseSuppress: true,
           autoGain: false,
-          // VOICE_COMMUNICATION is the source Android runs through its own
-          // echo canceller; the plain mic source does not.
+          // The speech-recognition source: still tuned for a voice, but it
+          // does not switch the phone onto the voice-call path, which is what
+          // made the reply sound chopped while the microphone was open.
           androidConfig: AndroidRecordConfig(
-            audioSource: AndroidAudioSource.voiceCommunication,
+            audioSource: AndroidAudioSource.voiceRecognition,
           ),
         ),
       );
@@ -342,10 +343,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
         // If a reply is still playing out of the buffer the microphone stays
         // muted until it finishes, or the reconnect would hand the speaker's
         // own tail to the new session.
-        // A turn cannot complete without the socket: end it here, or the
-        // microphone stays shut waiting for a finish that never comes.
+        // The socket cannot finish the turn, but the audio already queued is
+        // his answer: let it play out, and the microphone opens when it has
+        // drained instead of the reply being cut mid-word.
         if (_speaking) {
-          _stopSpeaking();
+          _turnComplete = true;
         } else {
           _onAudioFinished();
         }
@@ -355,6 +357,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
           _caption = '';
           _error = note ?? 'حصلت مشكلة في الاتصال.';
         });
+        // A dropped line or a failed lookup is not the end of the visit: the
+        // session keeps coming back on its own, without him doing anything.
+        _scheduleReconnect();
       case LiveState.idle:
         break;
     }
@@ -362,16 +367,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   void _scheduleReconnect() {
     if (_leaving || !mounted) return;
-    if (_reconnects >= 4) {
-      setState(() {
-        _caption = '';
-        _error = 'النت قطع والمساعد مش راجع. اقفل الشيت وافتحه تاني.';
-      });
-      return;
-    }
+    // Keep trying: a carrier that drops DNS for a minute should not cost him
+    // the session, so the wait tops out at five seconds and never stops.
+    if (_reconnects > 10) _reconnects = 10;
     _reconnects++;
     _reconnect?.cancel();
-    _reconnect = Timer(Duration(milliseconds: 400 * _reconnects), () async {
+    final wait = math.min(5000, 500 * _reconnects);
+    _reconnect = Timer(Duration(milliseconds: wait), () async {
       if (_leaving || !mounted) return;
       await _client?.connect();
     });
@@ -863,7 +865,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
         'mic $micSeen / held $micHeld / up $micSent / '
         'up-while-reply $_micSentWhileSpeaking / '
         'drain ${stats['tailMs'] ?? 0}ms · '
-        'dev ${stats['devRate'] ?? '?'}Hz · self $_selfTurns';
+        'dev ${stats['devRate'] ?? '?'}Hz · mode ${stats['mode'] ?? '?'} · '
+        'self $_selfTurns · net ${_client?.lookupFailures ?? 0}'
+        '/${_client?.netDrops ?? 0} · recon $_reconnects';
   }
 
   Widget _errorBar(BuildContext context) {
