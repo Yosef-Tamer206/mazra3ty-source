@@ -118,6 +118,38 @@ void main() {
   }
 
 
+
+  /// A smaller render of the same real widget: small enough to be handed over
+  /// as text when the pictures have to travel between agents.
+  Future<void> shotCompact(
+    WidgetTester tester,
+    Widget screen,
+    String name,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.lightTheme,
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        home: screen,
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('../shots/$name.png'),
+    );
+  }
+
   /// The real app bar and the real labels: easy_localization reads the app's
   /// own Arabic file, so the render shows «حسابات التاجر» and not the key.
   Future<void> shotWithAppStrings(
@@ -395,15 +427,15 @@ void main() {
     await shot(tester, const VoiceCommandsScreen(), '4-commands');
   });
   testWidgets('8 design orb', (tester) async {
-    await shot(tester, const _DesignOrb(), '8-design-orb');
+    await shotCompact(tester, const _DesignOrb(), '8-design-orb');
   });
 
   testWidgets('9 design call', (tester) async {
-    await shot(tester, const _DesignCall(), '9-design-call');
+    await shotCompact(tester, const _DesignCall(), '9-design-call');
   });
 
   testWidgets('10 design sheet', (tester) async {
-    await shot(tester, const _DesignSheet(), '10-design-sheet');
+    await shotCompact(tester, const _DesignSheet(), '10-design-sheet');
   });
 
 }
