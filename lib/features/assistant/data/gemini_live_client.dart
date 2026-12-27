@@ -87,6 +87,16 @@ class GeminiLiveClient {
   /// fake so the protocol can be checked without a key.
   final LiveSocket Function(Uri uri)? socketFactory;
 
+  /// While this is true nothing from the microphone is put on the socket, no
+  /// matter who calls sendAudio. The screen sets it for the whole time the
+  /// reply plays, so the model cannot hear itself even if a caller forgets.
+  bool inputMuted = false;
+
+  /// Frames that actually went up, and frames the mute swallowed: the numbers
+  /// that tell us whether it ever hears itself.
+  int framesSent = 0;
+  int framesMuted = 0;
+
   LiveSocket? _socket;
   StreamSubscription<dynamic>? _sub;
   String _turnText = '';
@@ -138,6 +148,8 @@ class GeminiLiveClient {
     await close();
     _disposed = false;
     _ready = false;
+    framesSent = 0;
+    framesMuted = 0;
     _minimal = minimal;
     _failed = false;
     onState(LiveState.connecting, null);
@@ -193,6 +205,11 @@ class GeminiLiveClient {
   void sendAudio(Uint8List pcm16k) {
     final socket = _socket;
     if (socket == null || _disposed) return;
+    if (inputMuted) {
+      framesMuted++;
+      return;
+    }
+    framesSent++;
     socket.send(jsonEncode({
       'realtimeInput': {
         'audio': {
