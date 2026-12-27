@@ -1,27 +1,26 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../../core/routes/app_routes.dart';
 import '../../../domain/entities/trader_entity.dart';
 import '../../../domain/entities/trader_transaction_entity.dart';
-import '../../../shared/widgets/app_custom_app_bar.dart';
 import '../../traders/cubit/traders_cubit.dart';
 import '../../traders/cubit/traders_state.dart';
 import '../../voice/presentation/shell_tabs.dart';
 import '../data/assistant_key_store.dart';
 import '../data/gemini_live_client.dart';
+import '../data/pcm_player.dart';
 
-/// The conversation sheet: he talks, the model answers out loud, and every
-/// number it says came from the app.
+/// The conversation: tap the mic, it listens, it answers in its own voice.
+/// There is no session to open or reopen, and a dropped socket is reconnected
+/// in the background with the resumption handle.
 class AssistantScreen extends StatefulWidget {
   const AssistantScreen({super.key});
 
@@ -41,45 +40,46 @@ class _AssistantScreenState extends State<AssistantScreen> {
   // draw (and the tests must run) before any microphone exists.
   AudioRecorder? _recorder;
   final List<_Bubble> _bubbles = [];
+  final ValueNotifier<double> _micLevel = ValueNotifier<double>(0);
+  final FlutterTts _tts = FlutterTts();
+  final PcmPlayer _player = PcmPlayer();
 
   GeminiLiveClient? _client;
   StreamSubscription<Uint8List>? _micSub;
+  Timer? _levelTimer;
+  Timer? _muteSafety;
+  Timer? _reconnect;
   String? _key;
-  String _status = 'بحمّل…';
+  String _caption = '';
   String? _error;
   bool _testingKey = false;
   bool _speaking = false;
   bool _ttsReady = false;
-  final FlutterTts _tts = FlutterTts();
-  // The model answers with its own voice: 24 kHz PCM chunks that are collected
-  // for one turn and played back as a WAV file.
-  final AudioPlayer _player = AudioPlayer();
-  final BytesBuilder _audio = BytesBuilder(copy: false);
-  StreamSubscription<void>? _played;
   bool _muted = false;
+  bool _audioStarted = false;
+  bool _leaving = false;
+  int _reconnects = 0;
+  int _bargeHits = 0;
 
   @override
   void initState() {
     super.initState();
-    _played = _player.onPlayerComplete.listen((_) {
-      _muted = false;
-      if (!mounted) return;
-      setState(() {
-        _speaking = false;
-        _status = 'بتكلم…';
-      });
-    });
+    _player.onFinished = _onAudioFinished;
     _boot();
   }
 
   @override
   void dispose() {
+    _leaving = true;
+    _reconnect?.cancel();
+    _muteSafety?.cancel();
+    _levelTimer?.cancel();
     _micSub?.cancel();
     _recorder?.dispose();
     _client?.close();
     _tts.stop();
-    _played?.cancel();
-    _player.dispose();
+    _player.stop();
+    _micLevel.dispose();
     _keyController.dispose();
     super.dispose();
   }
@@ -95,12 +95,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
     if (key == null) {
       setState(() {
         _key = null;
-        _status = 'محتاج مفتاح Gemini مرة واحدة';
+        _caption = '';
       });
       return;
     }
     setState(() => _key = key);
-    await _startSession();
+    await _open();
   }
 
   // ------------------------------------------------------------ the key
@@ -138,9 +138,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
         _error = hasLive
             ? null
             : 'المفتاح شغال، بس مش شايف gemini-4-live في حسابك.';
-        _status = 'المفتاح شغال';
       });
-      if (hasLive) await _startSession();
+      if (hasLive) await _open();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -150,101 +149,201 @@ class _AssistantScreenState extends State<AssistantScreen> {
     }
   }
 
-  // -------------------------------------------------------- the session
+  // -------------------------------------------------------- the conversation
 
-  Future<void> _startSession() async {
-    final key = _key;
-    if (key == null) return;
-    await _prepareVoice();
+  /// One client for the whole visit: it keeps the resumption handle, so a
+  /// dropped socket comes back into the same conversation.
+  GeminiLiveClient _ensureClient(String key) {
+    final existing = _client;
+    if (existing != null) return existing;
     final client = GeminiLiveClient(
       apiKey: key,
-      onAudio: (bytes) => _audio.add(bytes),
+      onAudio: _onAudio,
       onHeard: (text) => _addBubble(_Bubble(true, text)),
       onReply: _answer,
+      onInterrupted: _stopSpeaking,
       onTool: _runTool,
       onState: _onLiveState,
     );
     _client = client;
-    await client.connect();
-    await _startMic();
+    return client;
   }
 
-  /// The answer is the model's own voice. The phone's Arabic voice is only a
-  /// fallback for a reply that came back as text with no audio at all.
+  /// Connects and starts listening. The microphone stream is opened once and
+  /// kept for the whole visit, so a reconnect never loses his first words.
+  Future<void> _open() async {
+    final key = _key;
+    if (key == null || _leaving) return;
+    await _prepareVoice();
+    _ensureClient(key);
+    await _startMic();
+    if (_leaving) return;
+    await _client!.connect();
+  }
+
+  Future<void> _startMic() async {
+    if (_micSub != null) return;
+    try {
+      final recorder = _recorder ??= AudioRecorder();
+      if (!await recorder.hasPermission()) {
+        if (!mounted) return;
+        setState(() => _error = 'المايك مقفول. افتح إذن المايك للتطبيق.');
+        return;
+      }
+      final stream = await recorder.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+          // Take the speaker's own voice out of the microphone: that is what
+          // makes talking over the reply work without the model hearing itself.
+          echoCancel: true,
+          noiseSuppress: true,
+          autoGain: false,
+        ),
+      );
+      _micSub = stream.listen((chunk) {
+        final level = _rms(chunk);
+        if (level > _micLevel.value) _micLevel.value = level;
+        // He talks over the reply and it stops, like a phone call.
+        if (_speaking && level > 0.3) {
+          _bargeHits++;
+          if (_bargeHits >= 3) {
+            _bargeHits = 0;
+            _stopSpeaking();
+          }
+        } else if (!_speaking) {
+          _bargeHits = 0;
+        }
+        // The microphone stays open for the whole visit, including while the
+        // reply plays, so nothing he says is lost.
+        if (_muted) return;
+        _client?.sendAudio(chunk);
+      });
+      _levelTimer ??= Timer.periodic(const Duration(milliseconds: 120), (_) {
+        final next = _micLevel.value * 0.65;
+        _micLevel.value = next < 0.01 ? 0 : next;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = 'مش قادر أفتح المايك.');
+    }
+  }
+
+  double _rms(Uint8List pcm) {
+    if (pcm.length < 4) return 0;
+    final data = ByteData.sublistView(pcm);
+    final samples = pcm.length ~/ 2;
+    final step = samples > 480 ? samples ~/ 480 : 1;
+    var sum = 0.0;
+    var count = 0;
+    for (var i = 0; i < samples; i += step) {
+      final value = data.getInt16(i * 2, Endian.little) / 32768.0;
+      sum += value * value;
+      count++;
+    }
+    if (count == 0) return 0;
+    final rms = math.sqrt(sum / count);
+    return (rms * 6).clamp(0.0, 1.0);
+  }
+
+  void _onLiveState(LiveState state, String? note) {
+    if (!mounted || _leaving) return;
+    switch (state) {
+      case LiveState.connecting:
+        break;
+      case LiveState.ready:
+        _reconnects = 0;
+        setState(() {
+          _error = null;
+          if (!_speaking) _caption = 'بتسمعك…';
+        });
+      case LiveState.closed:
+        // Nothing to tell him: come back into the same conversation quietly.
+        _onAudioFinished();
+        _scheduleReconnect();
+      case LiveState.failed:
+        setState(() {
+          _caption = '';
+          _error = note ?? 'حصلت مشكلة في الاتصال.';
+        });
+      case LiveState.idle:
+        break;
+    }
+  }
+
+  void _scheduleReconnect() {
+    if (_leaving || !mounted) return;
+    if (_reconnects >= 4) {
+      setState(() {
+        _caption = '';
+        _error = 'النت قطع والمساعد مش راجع. اقفل الشيت وافتحه تاني.';
+      });
+      return;
+    }
+    _reconnects++;
+    _reconnect?.cancel();
+    _reconnect = Timer(Duration(milliseconds: 400 * _reconnects), () async {
+      if (_leaving || !mounted) return;
+      await _client?.connect();
+    });
+  }
+
+  // ---------------------------------------------------------- the answer
+
+  void _onAudio(Uint8List chunk) {
+    if (!_audioStarted) {
+      _audioStarted = true;
+      _muted = true;
+      _muteSafety?.cancel();
+      // Backstop: never leave the microphone muted, whatever the player does.
+      _muteSafety = Timer(const Duration(seconds: 45), _onAudioFinished);
+      if (mounted) {
+        setState(() {
+          _speaking = true;
+          _caption = 'بترد…';
+          _error = null;
+        });
+      }
+    }
+    _player.write(chunk);
+  }
+
   Future<void> _answer(String text) async {
-    final pcm = _audio.takeBytes();
-    if (pcm.isNotEmpty) {
-      await _play(pcm);
+    final hadAudio = _audioStarted;
+    _audioStarted = false;
+    if (hadAudio) {
+      // Everything already queued plays out, then _onAudioFinished unmutes.
+      await _player.end();
       return;
     }
     if (text.isNotEmpty) {
       await _speak(text);
       return;
     }
-    if (!mounted) return;
+    if (!mounted || _leaving) return;
+    setState(() => _caption = 'مردش… قول تاني');
+  }
+
+  void _stopSpeaking() {
+    _player.stop();
+    _onAudioFinished();
+  }
+
+  void _onAudioFinished() {
+    _muteSafety?.cancel();
+    _muteSafety = null;
+    _audioStarted = false;
+    _muted = false;
+    if (!mounted || _leaving) return;
     setState(() {
-      _status = 'مفيش رد';
-      _error = 'الموديل مردش بصوت. جرب تقول تاني.';
+      _speaking = false;
+      _caption = 'بتسمعك…';
     });
   }
 
-  Future<void> _play(Uint8List pcm24k) async {
-    try {
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/mazra3ty_reply.wav');
-      await file.writeAsBytes(_wav(pcm24k), flush: true);
-      _muted = true;
-      if (mounted) {
-        setState(() {
-          _speaking = true;
-          _status = 'بيرد…';
-          _error = null;
-        });
-      }
-      await _player.stop();
-      await _player.play(DeviceFileSource(file.path));
-    } catch (_) {
-      _muted = false;
-      if (!mounted) return;
-      setState(() {
-        _speaking = false;
-        _status = 'بتكلم…';
-        _error = 'مش قادر أشغل صوت الرد. جرب تاني.';
-      });
-    }
-  }
-
-  /// A 44-byte WAV header in front of the raw 24 kHz mono 16-bit PCM.
-  Uint8List _wav(Uint8List pcm, {int sampleRate = 24000, int channels = 1}) {
-    const bits = 16;
-    final byteRate = sampleRate * channels * bits ~/ 8;
-    final out = BytesBuilder(copy: false);
-    final header = ByteData(44);
-    void ascii(int at, String text) {
-      for (var i = 0; i < text.length; i++) {
-        header.setUint8(at + i, text.codeUnitAt(i));
-      }
-    }
-
-    ascii(0, 'RIFF');
-    header.setUint32(4, 36 + pcm.length, Endian.little);
-    ascii(8, 'WAVE');
-    ascii(12, 'fmt ');
-    header.setUint32(16, 16, Endian.little);
-    header.setUint16(20, 1, Endian.little);
-    header.setUint16(22, channels, Endian.little);
-    header.setUint32(24, sampleRate, Endian.little);
-    header.setUint32(28, byteRate, Endian.little);
-    header.setUint16(32, channels * bits ~/ 8, Endian.little);
-    header.setUint16(34, bits, Endian.little);
-    ascii(36, 'data');
-    header.setUint32(40, pcm.length, Endian.little);
-    out.add(header.buffer.asUint8List());
-    out.add(pcm);
-    return out.takeBytes();
-  }
-
-  /// The reply is spoken by the phone's own Arabic voice.
+  /// The phone's own Arabic voice, used only if a reply somehow arrives as
+  /// text with no audio at all.
   Future<void> _prepareVoice() async {
     if (_ttsReady) return;
     try {
@@ -275,58 +374,6 @@ class _AssistantScreenState extends State<AssistantScreen> {
     } catch (_) {
       _muted = false;
       if (mounted) setState(() => _speaking = false);
-    }
-  }
-
-  Future<void> _startMic() async {
-    try {
-      final recorder = _recorder ??= AudioRecorder();
-      if (!await recorder.hasPermission()) {
-        if (!mounted) return;
-        setState(() => _error = 'المايك مقفول. افتح إذن المايك للتطبيق.');
-        return;
-      }
-      final stream = await recorder.startStream(
-        const RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: 16000,
-          numChannels: 1,
-        ),
-      );
-      _micSub = stream.listen((chunk) {
-        // The speaker is playing the model's own voice: sending that back
-        // makes it answer itself.
-        if (_muted) return;
-        _client?.sendAudio(chunk);
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _error = 'مش قادر أفتح المايك.');
-    }
-  }
-
-  void _onLiveState(LiveState state, String? note) {
-    if (!mounted) return;
-    switch (state) {
-      case LiveState.connecting:
-        setState(() => _status = 'بفتح الجلسة…');
-      case LiveState.ready:
-        setState(() {
-          _status = 'بتكلم…';
-          _error = null;
-        });
-      case LiveState.closed:
-        setState(() {
-          _status = 'الجلسة قفلت';
-          _error = note ?? 'الجلسة قفلت من غير سبب واضح. جرب تاني.';
-        });
-      case LiveState.failed:
-        setState(() {
-          _status = 'مش شغال';
-          _error = note ?? 'حصلت مشكلة في الاتصال.';
-        });
-      case LiveState.idle:
-        break;
     }
   }
 
@@ -606,46 +653,39 @@ class _AssistantScreenState extends State<AssistantScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const AppCustomAppBar(title: 'مساعد مزرعتي'),
-      body: Column(
-        children: [
-          _statusBar(context),
-          if (_error != null) _errorBar(context),
-          Expanded(
-            child: _key == null ? _keyForm(context) : _conversation(context),
-          ),
-          if (_key != null) _footer(context),
-        ],
+      body: SafeArea(
+        child: Column(
+          children: [
+            _header(context),
+            if (_error != null) _errorBar(context),
+            Expanded(
+              child: _key == null ? _keyForm(context) : _conversation(context),
+            ),
+            if (_key != null) _listening(context),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _statusBar(BuildContext context) {
+  Widget _header(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      color: theme.colorScheme.primary.withValues(alpha: 0.08),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 8, 4),
       child: Row(
         children: [
-          Icon(
-            _speaking ? Icons.graphic_eq_rounded : Icons.mic_rounded,
-            size: 18,
-            color: theme.colorScheme.primary,
-          ),
-          const SizedBox(width: 8),
           Expanded(
             child: Text(
-              _status,
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.primary),
+              'مساعد مزرعتي',
+              style: theme.textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
-          if (_key != null && _error == null)
-            TextButton(
-              onPressed: _forgetKey,
-              child: const Text('تغيير المفتاح'),
-            ),
+          IconButton(
+            onPressed: _leave,
+            icon: const Icon(Icons.close_rounded),
+            tooltip: 'إغلاق',
+          ),
         ],
       ),
     );
@@ -655,8 +695,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
     final theme = Theme.of(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      color: theme.colorScheme.errorContainer,
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Row(
         children: [
           Expanded(
@@ -757,51 +801,69 @@ class _AssistantScreenState extends State<AssistantScreen> {
     );
   }
 
-  Widget _footer(BuildContext context) {
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-        child: Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _retry,
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('إعادة'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: _closeSession,
-                icon: const Icon(Icons.stop_rounded),
-                label: const Text('إنهاء'),
-              ),
-            ),
-          ],
-        ),
+  /// The only thing on screen about the call: a meter that moves with his
+  /// voice, so a deaf microphone is visible instead of silent.
+  Widget _listening(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _caption,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.primary),
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<double>(
+            valueListenable: _micLevel,
+            builder: (context, level, _) {
+              return Container(
+                width: 160,
+                height: 6,
+                alignment: Alignment.centerRight,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: FractionallySizedBox(
+                  widthFactor: level <= 0.02 ? 0.02 : level,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }
 
   Future<void> _retry() async {
+    if (!mounted) return;
     setState(() {
       _error = null;
-      _status = 'بحمّل…';
+      _caption = '';
     });
-    _audio.clear();
-    _muted = false;
-    await _player.stop();
-    await _micSub?.cancel();
-    _micSub = null;
+    _reconnects = 0;
+    _bargeHits = 0;
+    _stopSpeaking();
     await _client?.close();
-    await _startSession();
+    _client = null;
+    await _open();
   }
 
-  Future<void> _closeSession() async {
+  Future<void> _leave() async {
+    _leaving = true;
+    _reconnect?.cancel();
+    _muteSafety?.cancel();
+    _levelTimer?.cancel();
     await _tts.stop();
-    _muted = false;
     await _player.stop();
     await _micSub?.cancel();
     _micSub = null;
@@ -811,13 +873,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 
   Future<void> _forgetKey() async {
-    await _closeSession();
     await AssistantKeyStore.clear();
     if (!mounted) return;
     setState(() {
       _key = null;
-      _status = 'محتاج مفتاح Gemini مرة واحدة';
+      _caption = '';
       _bubbles.clear();
     });
+    await _leave();
   }
 }
