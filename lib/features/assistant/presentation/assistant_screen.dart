@@ -475,6 +475,10 @@ class _AssistantScreenState extends State<AssistantScreen>
   Future<void> _answer(String text) async {
     _turnComplete = true;
     _heardIndex = null;
+    // The whole reply is already here: nothing more is coming, so the
+    // slow-line warning belongs to a wait that has already ended.
+    _stall?.cancel();
+    _stall = null;
     final hadAudio = _audioStarted;
     _audioStarted = false;
     if (hadAudio) {
@@ -569,6 +573,7 @@ class _AssistantScreenState extends State<AssistantScreen>
     final piece = text.trim();
     if (piece.isEmpty || !mounted) return;
     setState(() {
+      _caption = 'ثانية…';
       final index = _heardIndex;
       if (index != null && index < _bubbles.length) {
         _bubbles[index].text = '${_bubbles[index].text} $piece'.trim();
@@ -1093,6 +1098,10 @@ class _AssistantScreenState extends State<AssistantScreen>
         'lvl ${stats['lvl']}/${stats['thr']} · '
         'live ${_sessionReady ? 'up' : 'down'} · self $_selfTurns · '
         'tool ${_lastTool ?? '-'} · '
+        'tts ${_client?.ttsMode ?? '-'} ${_client?.ttsMs ?? 0}ms · '
+        'brain ${_client?.brain ?? '-'} · turn ${_client?.lastTurnMs ?? 0}ms · '
+        'say ${_client?.lastSay ?? 0} · pcm ${_client?.lastAudioBytes ?? 0} · '
+        'rate ${_client?.ttsRate ?? 0} · ref ${_client?.lastRefusal ?? 0} · '
         'net ${_client?.lookupFailures ?? 0}'
         '/${_client?.netDrops ?? 0} · recon $_reconnects';
   }
