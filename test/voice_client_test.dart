@@ -104,13 +104,19 @@ Uint8List wavOf(
   return out.toBytes();
 }
 
-http.Response ok(Object body) => http.Response(jsonEncode(body), 200);
+const Map<String, String> _jsonHeaders = {
+  'content-type': 'application/json; charset=utf-8',
+};
+
+http.Response ok(Object body) =>
+    http.Response(jsonEncode(body), 200, headers: _jsonHeaders);
 
 http.Response refuse(int code, [String message = 'no']) => http.Response(
       jsonEncode({
         'error': {'code': code, 'message': message},
       }),
       code,
+      headers: _jsonHeaders,
     );
 
 Object brainSays(String say, {String heard = 'أضف عشرة كيلو لأحمد'}) => {
@@ -260,7 +266,7 @@ void main() {
   test('a reply wrapped in a fence is still read', () async {
     final fake = _Fake((request) async {
       if (isVoice(request)) return ok(voiceOf(wavOf(Uint8List(1600))));
-      return ok({
+      return ok(<String, dynamic>{
         'candidates': [
           {
             'content': {
@@ -284,7 +290,7 @@ void main() {
   test('a reply in plain prose is still said', () async {
     final fake = _Fake((request) async {
       if (isVoice(request)) return ok(voiceOf(wavOf(Uint8List(1600))));
-      return ok({
+      return ok(<String, dynamic>{
         'candidates': [
           {
             'content': {
