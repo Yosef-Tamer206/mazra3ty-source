@@ -35,7 +35,8 @@ class _Bubble {
   _Bubble(this.fromUser, this.text);
 }
 
-class _AssistantScreenState extends State<AssistantScreen> {
+class _AssistantScreenState extends State<AssistantScreen>
+    with WidgetsBindingObserver {
   final TextEditingController _keyController = TextEditingController();
   // Built on first use: the plugin touches the platform, and the screen must
   // draw (and the tests must run) before any microphone exists.
@@ -54,6 +55,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
   Timer? _keepAlive;
   Timer? _stall;
   Timer? _micRestart;
+  Timer? _connectWatch;
+  bool _sessionReady = false;
+  bool _appActive = true;
   String? _key;
   String _caption = '';
   String? _error;
@@ -100,6 +104,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _player.onFinished = _onAudioFinished;
     _boot();
   }
@@ -107,6 +112,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
   @override
   void dispose() {
     _leaving = true;
+    WidgetsBinding.instance.removeObserver(this);
+    _connectWatch?.cancel();
     _reconnect?.cancel();
     _muteSafety?.cancel();
     _keepAlive?.cancel();
@@ -220,7 +227,39 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _ensureClient(key);
     await _startMic();
     if (_leaving) return;
+    _sessionReady = false;
+    _armConnectWatch();
     await _client!.connect();
+  }
+
+  /// The opening state tells the truth: what it is doing after two seconds,
+  /// and a plain failure he can retry after eight. A session that never comes
+  /// up must never leave him on a screen that does not move.
+  void _armConnectWatch() {
+    _connectWatch?.cancel();
+    _connectWatch = Timer(const Duration(seconds: 2), () {
+      if (!mounted || _leaving) return;
+      if (!_sessionReady) setState(() => _caption = 'بحاول أتصل…');
+      _connectWatch = Timer(const Duration(seconds: 6), _connectTimedOut);
+    });
+  }
+
+  void _connectTimedOut() {
+    if (!mounted || _leaving) return;
+    if (_sessionReady) return;
+    setState(() {
+      _caption = '';
+      _error = 'مش قادر أتصل. جرب تاني.';
+    });
+    _client?.close();
+    _scheduleReconnect();
+  }
+
+  /// Nothing the phone is playing somewhere else should reach the model: when
+  /// the app is not in front, the microphone is held.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appActive = state == AppLifecycleState.resumed;
   }
 
   Future<void> _startMic() async {
@@ -252,6 +291,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
       );
       _micSub = stream.listen((chunk) {
         _micSeen++;
+        // A voice note playing in another app is not him talking to the
+        // assistant: while the sheet is not in front, nothing goes upstream.
+        if (!_appActive) {
+          _micHeldTail++;
+          return;
+        }
         final level = _rms(chunk);
         if (level > _micLevel.value) _micLevel.value = level;
         if (_speaking) {
@@ -358,6 +403,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
         setState(() => _caption = 'ثانية…');
       case LiveState.ready:
         _reconnects = 0;
+        _sessionReady = true;
+        _connectWatch?.cancel();
         setState(() {
           _error = null;
           if (!_speaking) _caption = 'بتسمعك…';
@@ -1007,6 +1054,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _keepAlive?.cancel();
     _stall?.cancel();
     _micRestart?.cancel();
+    _connectWatch?.cancel();
     _levelTimer?.cancel();
     _levelTimer = null;
     _muted = false;
