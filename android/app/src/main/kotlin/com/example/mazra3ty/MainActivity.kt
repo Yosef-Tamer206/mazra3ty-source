@@ -230,7 +230,7 @@ class MainActivity : FlutterActivity() {
                         track = null
                         release(created)
                         main.post { channel?.invokeMethod("finished", stats) }
-                        return
+                        return@Thread
                     }
                     val pcm = resampler.process(chunk)
                     if (pcm.isEmpty()) continue
