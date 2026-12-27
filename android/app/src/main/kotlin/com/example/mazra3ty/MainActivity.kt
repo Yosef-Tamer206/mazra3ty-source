@@ -34,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private var lastArrival = 0L
     private var underrunsAtStart = 0
     private var bufferMs = 0L
+    private var leadMs = 1000
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +76,7 @@ class MainActivity : FlutterActivity() {
                             val gap = now - lastArrival
                             if (gap > maxGapMs) maxGapMs = gap
                             if (gap > 40) gapsOver40++
+                        if (gap > 500 && leadMs < 1500) leadMs = 1500
                         }
                         lastArrival = now
                         chunks++
@@ -109,7 +111,9 @@ class MainActivity : FlutterActivity() {
             AudioFormat.ENCODING_PCM_16BIT
         )
         // Half a second of room, so a jittery socket cannot starve the sink.
-        val bufferSize = if (minBuffer > 0) minBuffer * 4 else 48000
+        // Two seconds of room: sized for the stalls the phone reported.
+        val reserve = sampleRate * 4
+        val bufferSize = if (minBuffer > reserve) minBuffer else reserve
         val created = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -140,9 +144,10 @@ class MainActivity : FlutterActivity() {
             0
         }
         bufferMs = if (sampleRate > 0) (bufferSize * 1000L / (sampleRate * 2L)) else 0L
-        // A quarter second of lead is collected before the first sample plays,
-        // so the gaps in the network never reach his ears.
-        val lead = bufferSize / 4
+        // The reserve is collected before the first sample plays. It starts at
+        // one second and grows to 1.5 s for the rest of the session once the
+        // network shows a hole longer than half a second.
+        val lead = sampleRate * 2 * leadMs / 1000
         writer = Thread {
             try {
                 android.os.Process.setThreadPriority(
@@ -175,7 +180,8 @@ class MainActivity : FlutterActivity() {
                             "gapsOver40" to gapsOver40,
                             "underruns" to underruns,
                             "bytes" to bytesIn,
-                            "bufferMs" to bufferMs
+                            "bufferMs" to bufferMs,
+                            "leadMs" to leadMs
                         )
                         try {
                             current?.stop()
