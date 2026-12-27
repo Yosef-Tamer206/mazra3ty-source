@@ -945,7 +945,6 @@ class _AssistantScreenState extends State<AssistantScreen>
     _muteSafety?.cancel();
     _keepAlive?.cancel();
     _stall?.cancel();
-    _micRestart?.cancel();
     _connectWatch?.cancel();
     _levelTimer?.cancel();
     _levelTimer = null;
