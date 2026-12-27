@@ -61,6 +61,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
   bool _leaving = false;
   int _reconnects = 0;
   int _bargeHits = 0;
+  // Clearly above the echo of the speaker, well under a raised voice.
+  static const double _bargeThreshold = 0.3;
 
   @override
   void initState() {
@@ -201,23 +203,34 @@ class _AssistantScreenState extends State<AssistantScreen> {
           echoCancel: true,
           noiseSuppress: true,
           autoGain: false,
+          // VOICE_COMMUNICATION is the source Android runs through its own
+          // echo canceller; the plain mic source does not.
+          androidConfig: AndroidRecordConfig(
+            audioSource: AndroidAudioSource.voiceCommunication,
+          ),
         ),
       );
       _micSub = stream.listen((chunk) {
         final level = _rms(chunk);
         if (level > _micLevel.value) _micLevel.value = level;
-        // He talks over the reply and it stops, like a phone call.
-        if (_speaking && level > 0.3) {
-          _bargeHits++;
-          if (_bargeHits >= 3) {
+        if (_speaking) {
+          // While the reply plays the model gets nothing: whatever the
+          // microphone picks up is mostly its own voice, and hearing that
+          // makes it answer itself. Only a voice clearly above the echo floor
+          // counts, and that voice stops the playback and takes the turn.
+          if (level > _bargeThreshold) {
+            _bargeHits++;
+            if (_bargeHits >= 3) {
+              _bargeHits = 0;
+              _stopSpeaking();
+              if (!_muted) _client?.sendAudio(chunk);
+            }
+          } else {
             _bargeHits = 0;
-            _stopSpeaking();
           }
-        } else if (!_speaking) {
-          _bargeHits = 0;
+          return;
         }
-        // The microphone stays open for the whole visit, including while the
-        // reply plays, so nothing he says is lost.
+        _bargeHits = 0;
         if (_muted) return;
         _client?.sendAudio(chunk);
       });
