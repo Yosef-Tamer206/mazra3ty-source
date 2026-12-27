@@ -667,14 +667,7 @@ class _AssistantScreenState extends State<AssistantScreen>
         final kg = (args['weight_kg'] as num?)?.toDouble() ?? 0;
         if (cages <= 0) return _bad('محتاج عدد الأقفاص');
         if (kg <= 0) return _bad('محتاج الوزن بالكيلو');
-        return _addWeight(
-          cubit,
-          trader,
-          cages,
-          kg,
-          (args['price_per_kg'] as num?)?.toDouble(),
-          (args['cage_weight'] as num?)?.toDouble(),
-        );
+        return _addWeight(cubit, trader, cages, kg);
 
       case 'create_trader':
         final traderName = args['name']?.toString().trim() ?? '';
@@ -774,24 +767,19 @@ class _AssistantScreenState extends State<AssistantScreen>
     TraderEntity trader,
     int cages,
     double kg,
-    double? priceArg,
-    double? cageArg,
   ) async {
     try {
       final farm = await cubit.farmRepository.getActiveFarm();
       final farmId = farm?.id ?? '';
       if (farmId.isEmpty) return _bad('مفيش مزرعة مفعّلة');
-      final state = cubit.state;
-      final all = state is TradersLoaded ? state.allTransactions : const [];
-      final mine = all.where((tx) => tx.traderId == trader.id).toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      final last = mine.isEmpty ? null : mine.first;
-      final price = priceArg ?? last?.pricePerKg ?? 0;
-      final cageWeight = cageArg ?? last?.cageWeight ?? 0;
-      final netCageWeight = cages * cageWeight;
-      final netWeight = kg - netCageWeight;
-      final total = netWeight * price;
-      final balance = AppFormatters.calculateBalanceStatus(total, 0);
+      // The price is his to set, not ours: a row added by voice records the
+      // cages and the kilos he said and leaves the money at zero, and the
+      // confirmation never mentions a price.
+      const price = 0.0;
+      const cageWeight = 0.0;
+      const netCageWeight = 0.0;
+      final netWeight = kg;
+      final balance = AppFormatters.calculateBalanceStatus(0, 0);
       final now = DateTime.now();
       final transaction = TraderTransactionEntity(
         id: newId(),
@@ -821,18 +809,13 @@ class _AssistantScreenState extends State<AssistantScreen>
         traderName: trader.name,
       );
       await cubit.loadTraders(farmId, true);
-      final message = price > 0
-          ? 'اتسجل $cages قفص · $kg كيلو لـ${trader.name} بسعر $price للكيلو'
-          : 'اتسجل $cages قفص · $kg كيلو لـ${trader.name}، '
-              'بس مفيش سعر للكيلو فالمبلغ صفر';
+      final message = 'تم · $cages قفص · $kg كيلو لـ${trader.name}';
       _confirm('✅ $message');
       return {
         'status': 'ok',
         'retryable': false,
         'cages': cages,
         'weight_kg': kg,
-        'price_per_kg': price,
-        'total': balance.normTotal,
         'message': message,
       };
     } catch (error) {
