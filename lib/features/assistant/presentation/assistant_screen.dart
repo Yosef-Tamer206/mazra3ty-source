@@ -52,6 +52,7 @@ class _AssistantScreenState extends State<AssistantScreen>
   StreamSubscription<Map<String, dynamic>>? _voiceSub;
   Map<String, dynamic> _engineStats = <String, dynamic>{};
   Timer? _levelTimer;
+  Timer? _statsTimer;
   Timer? _muteSafety;
   Timer? _reconnect;
   Timer? _keepAlive;
@@ -111,6 +112,7 @@ class _AssistantScreenState extends State<AssistantScreen>
     _keepAlive?.cancel();
     _stall?.cancel();
     _levelTimer?.cancel();
+    _statsTimer?.cancel();
     _voiceSub?.cancel();
     _voice.stop();
     _client?.close();
@@ -310,6 +312,13 @@ class _AssistantScreenState extends State<AssistantScreen>
     _levelTimer ??= Timer.periodic(const Duration(milliseconds: 120), (_) {
       final next = _micLevel.value * 0.65;
       _micLevel.value = next < 0.01 ? 0 : next;
+    });
+    // The line has to describe now, not the moment the engine started: a
+    // snapshot once said "mic 0" while the microphone was working perfectly.
+    _statsTimer ??= Timer.periodic(const Duration(seconds: 1), (_) async {
+      final live = await _voice.stats();
+      if (!mounted || live.isEmpty) return;
+      setState(() => _engineStats = live);
     });
   }
 
@@ -1083,7 +1092,7 @@ class _AssistantScreenState extends State<AssistantScreen>
   /// One line of numbers from the last reply, so a stutter can be judged from
   /// the phone instead of guessed at.
   String? _diagnostics() {
-    final stats = _audioStats ?? _engineStats;
+    final stats = _engineStats;
     if (stats.isEmpty) return null;
     // Every number is counted in the engine where the thing it names happens:
     // frames read from the phone, frames the gate held, frames handed to the
@@ -1094,10 +1103,15 @@ class _AssistantScreenState extends State<AssistantScreen>
         'buf ${stats['bufferMs']}ms · lead ${stats['leadMs']}ms · '
         'mic ${stats['mic']} / held ${stats['held']} / up ${stats['sent']} / '
         'barge ${stats['barge']} / drain ${stats['tailMs']}ms · '
+        'rec ${stats['rec']}/${stats['recording']} first ${stats['first']}ms '
+        'rd ${stats['readErr']} ${stats['recErr']} · '
         'dev ${stats['devRate']}Hz · mode ${stats['mode']} · '
         'lvl ${stats['lvl']}/${stats['thr']} · '
         'live ${_sessionReady ? 'up' : 'down'} · self $_selfTurns · '
         'tool ${_lastTool ?? '-'} · '
+        'heard ${_client?.framesSeen ?? 0}f/${_client?.utts ?? 0}u · '
+        'lvl ${_client?.lastPeak ?? 0}/${_client?.lastThr ?? 0} · '
+        'note ${_client?.lastNote ?? '-'} ${_client?.lastBody ?? ''} · '
         'tts ${_client?.ttsMode ?? '-'} ${_client?.ttsMs ?? 0}ms · '
         'brain ${_client?.brain ?? '-'} · turn ${_client?.lastTurnMs ?? 0}ms · '
         'say ${_client?.lastSay ?? 0} · pcm ${_client?.lastAudioBytes ?? 0} · '
