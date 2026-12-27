@@ -59,6 +59,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
   bool _muted = false;
   bool _audioStarted = false;
   bool _leaving = false;
+  String? _audioFormat;
+  Map<String, dynamic>? _audioStats;
   int _reconnects = 0;
   int _bargeHits = 0;
   // Clearly above the echo of the speaker, well under a raised voice.
@@ -165,6 +167,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
       onHeard: (text) => _addBubble(_Bubble(true, text)),
       onReply: _answer,
       onInterrupted: _stopSpeaking,
+      onAudioFormat: (mime) {
+        if (mime != _audioFormat) setState(() => _audioFormat = mime);
+      },
       onTool: _runTool,
       onState: _onLiveState,
     );
@@ -344,7 +349,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _onAudioFinished();
   }
 
-  void _onAudioFinished() {
+  void _onAudioFinished([Map<String, dynamic>? stats]) {
+    if (stats != null && mounted) {
+      setState(() => _audioStats = stats);
+    }
     _muteSafety?.cancel();
     _muteSafety = null;
     _audioStarted = false;
@@ -687,7 +695,19 @@ class _AssistantScreenState extends State<AssistantScreen> {
       onRetry: _retry,
       onKey: _forgetKey,
       onHangUp: _leave,
+      diagnostics: _diagnostics(),
     );
+  }
+
+  /// One line of numbers from the last reply, so a stutter can be judged from
+  /// the phone instead of guessed at.
+  String? _diagnostics() {
+    final stats = _audioStats;
+    if (stats == null) return null;
+    return '${_audioFormat ?? 'pcm'} · chunks ${stats['chunks']} · '
+        'gaps>40ms ${stats['gapsOver40']} (max ${stats['maxGapMs']}ms) · '
+        'underruns ${stats['underruns']} · drops ${stats['drops']} · '
+        'buf ${stats['bufferMs']}ms';
   }
 
   Widget _errorBar(BuildContext context) {
@@ -825,6 +845,7 @@ class AssistantCallView extends StatelessWidget {
     this.error,
     this.onRetry,
     this.onKey,
+    this.diagnostics,
   });
 
   static const Color navy = Color(0xFF0E2233);
@@ -838,6 +859,7 @@ class AssistantCallView extends StatelessWidget {
   final String? error;
   final VoidCallback? onRetry;
   final VoidCallback? onKey;
+  final String? diagnostics;
 
   @override
   Widget build(BuildContext context) {
@@ -876,6 +898,19 @@ class AssistantCallView extends StatelessWidget {
               _heard(),
               const SizedBox(height: 26),
               _hangUpButton(),
+              if (diagnostics != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                  child: Text(
+                    diagnostics!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white38,
+                      fontSize: 10,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
               const SizedBox(height: 26),
             ],
           ),
