@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -21,6 +22,18 @@ class MainActivity : FlutterActivity() {
     private val queue = LinkedBlockingQueue<ByteArray>()
     private val main = Handler(Looper.getMainLooper())
     private val end = ByteArray(0)
+
+    // One conversation's numbers, so a stutter can be diagnosed from the phone
+    // instead of guessed at: how evenly the audio arrived, how much was
+    // dropped, and how often the track ran dry.
+    private var chunks = 0
+    private var bytesIn = 0L
+    private var drops = 0
+    private var maxGapMs = 0L
+    private var gapsOver40 = 0
+    private var lastArrival = 0L
+    private var underrunsAtStart = 0
+    private var bufferMs = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,6 +70,20 @@ class MainActivity : FlutterActivity() {
                     if (data == null || data.isEmpty()) {
                         result.success(false)
                     } else {
+                        val now = SystemClock.elapsedRealtime()
+                        if (lastArrival != 0L) {
+                            val gap = now - lastArrival
+                            if (gap > maxGapMs) maxGapMs = gap
+                            if (gap > 40) gapsOver40++
+                        }
+                        lastArrival = now
+                        chunks++
+                        bytesIn += data.size
+                        // Never stall the socket: drop the oldest audio instead.
+                        if (queue.size > 512) {
+                            queue.poll()
+                            drops++
+                        }
                         queue.offer(data)
                         result.success(true)
                     }
@@ -101,6 +128,18 @@ class MainActivity : FlutterActivity() {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         track = created
+        chunks = 0
+        bytesIn = 0L
+        drops = 0
+        maxGapMs = 0L
+        gapsOver40 = 0
+        lastArrival = 0L
+        underrunsAtStart = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            created.underrunCount
+        } else {
+            0
+        }
+        bufferMs = if (sampleRate > 0) (bufferSize * 1000L / (sampleRate * 2L)) else 0
         // A quarter second of lead is collected before the first sample plays,
         // so the gaps in the network never reach his ears.
         val lead = bufferSize / 4
@@ -123,6 +162,21 @@ class MainActivity : FlutterActivity() {
                         }
                         val current = track
                         track = null
+                        val underruns =
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                                created.underrunCount - underrunsAtStart
+                            } else {
+                                -1
+                            }
+                        val stats = mapOf(
+                            "chunks" to chunks,
+                            "drops" to drops,
+                            "maxGapMs" to maxGapMs,
+                            "gapsOver40" to gapsOver40,
+                            "underruns" to underruns,
+                            "bytes" to bytesIn,
+                            "bufferMs" to bufferMs
+                        )
                         try {
                             current?.stop()
                         } catch (_: Exception) {
@@ -131,7 +185,7 @@ class MainActivity : FlutterActivity() {
                             current?.release()
                         } catch (_: Exception) {
                         }
-                        main.post { channel?.invokeMethod("finished", null) }
+                        main.post { channel?.invokeMethod("finished", stats) }
                         return@Thread
                     }
                     if (!playing) {
