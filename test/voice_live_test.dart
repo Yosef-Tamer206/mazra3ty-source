@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:mazra3ty/features/assistant/data/gemini_live_client.dart';
 
 /// The real API, with the real key, on the same path the phone uses. Skipped
@@ -36,7 +37,88 @@ Uint8List wavOf(Uint8List pcm, {int rate = 24000}) {
   return out.toBytes();
 }
 
+/// The models worth asking about, cheapest first: a free key usually has
+/// quota on one of these even when it has none on the rest.
+const List<String> _models = <String>[
+  'gemini-helium',
+  'gemini-4-neon',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+];
+
 void main() {
+  // Informational: which models this key can actually reach today, with the
+  // quota id Google names, so a 429 is read instead of guessed at.
+  test('which models this key can reach', () async {
+    if (_key.trim().isEmpty) {
+      markTestSkipped('No GEMINI_API_KEY in this run.');
+      return;
+    }
+    final client = http.Client();
+    for (final model in _models) {
+      final uri = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/'
+        '$model:generateContent?key=$_key',
+      );
+      try {
+        final res = await client
+            .post(
+              uri,
+              headers: const {'content-type': 'application/json'},
+              body: jsonEncode({
+                'contents': [
+                  {
+                    'role': 'user',
+                    'parts': [
+                      {'text': 'قول تمام'},
+                    ],
+                  },
+                ],
+              }),
+            )
+            .timeout(const Duration(seconds: 25));
+        var note = '';
+        if (res.statusCode != 200) {
+          final body = utf8.decode(res.bodyBytes, allowMalformed: true);
+          try {
+            final decoded = jsonDecode(body) as Map;
+            final error = decoded['error'] as Map?;
+            final details = error?['details'] as List?;
+            final ids = <String>[];
+            var retry = '-';
+            for (final detail in details ?? const <dynamic>[]) {
+              if (detail is! Map) continue;
+              final violations = detail['violations'];
+              if (violations is List) {
+                for (final violation in violations) {
+                  if (violation is Map) {
+                    ids.add(
+                      '${violation['quotaId']} limit=${violation['quotaValue']}',
+                    );
+                  }
+                }
+              }
+              final delay = detail['retryDelay'];
+              if (delay is String) retry = delay;
+            }
+            final message = (error?['message'] ?? '').toString();
+            note = 'quota=${ids.join(' | ')} retry=$retry '
+                'msg=${message.length > 90 ? message.substring(0, 90) : message}';
+          } catch (_) {
+            note = body.length > 120 ? body.substring(0, 120) : body;
+          }
+        }
+        // ignore: avoid_print
+        print('QUOTA $model -> ${res.statusCode} $note');
+      } catch (error) {
+        // ignore: avoid_print
+        print('QUOTA $model -> threw $error');
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
   test('the real key: the voice speaks, and the brain hears it', () async {
     if (_key.trim().isEmpty) {
       markTestSkipped('No GEMINI_API_KEY in this run.');
