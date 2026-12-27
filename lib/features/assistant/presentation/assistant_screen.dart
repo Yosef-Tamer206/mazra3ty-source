@@ -80,6 +80,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
   // is never mistaken for the model talking to itself.
   int _answered = 0;
   bool _toolRan = false;
+  // The model's turn is over only when it says so. A player that reports
+  // "finished" before that is not the end of the reply, and must not open the
+  // microphone: that is the leak that lets it hear itself.
+  bool _turnComplete = false;
   int _selfTurns = 0;
   // While the reply plays the model gets nothing at all. Barge-in is decided
   // here, from the microphone, against the echo the speaker itself produces.
@@ -338,7 +342,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
         // If a reply is still playing out of the buffer the microphone stays
         // muted until it finishes, or the reconnect would hand the speaker's
         // own tail to the new session.
-        if (!_speaking) _onAudioFinished();
+        // A turn cannot complete without the socket: end it here, or the
+        // microphone stays shut waiting for a finish that never comes.
+        if (_speaking) {
+          _stopSpeaking();
+        } else {
+          _onAudioFinished();
+        }
         _scheduleReconnect();
       case LiveState.failed:
         setState(() {
@@ -391,6 +401,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       }
       _answered++;
       _toolRan = false;
+      _turnComplete = false;
       _audioStarted = true;
       _muted = true;
       // The client refuses microphone frames while this is set, so no path in
@@ -413,7 +424,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
       });
       _muteSafety?.cancel();
       // Backstop: never leave the microphone muted, whatever the player does.
-      _muteSafety = Timer(const Duration(seconds: 45), _onAudioFinished);
+      // It stops the speaker first, so the release is a real end, not a guess.
+      _muteSafety = Timer(const Duration(seconds: 45), _stopSpeaking);
       if (mounted) {
         setState(() {
           _speaking = true;
@@ -433,6 +445,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 
   Future<void> _answer(String text) async {
+    _turnComplete = true;
     _heardIndex = null;
     final hadAudio = _audioStarted;
     _audioStarted = false;
@@ -450,11 +463,16 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 
   void _stopSpeaking() {
+    // He took the turn, or the backstop fired: either way the reply is over.
+    _turnComplete = true;
     _player.stop();
     _onAudioFinished();
   }
 
   void _onAudioFinished([Map<String, dynamic>? stats]) {
+    // Anything else that claims the reply is over while the model has not
+    // finished its turn keeps the microphone shut and waits for the real end.
+    if (_speaking && !_turnComplete) return;
     if (stats != null && mounted) {
       setState(() => _audioStats = stats);
     }
@@ -844,7 +862,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
         'buf ${stats['bufferMs']}ms · lead ${stats['leadMs'] ?? '?'}ms · '
         'mic $micSeen / held $micHeld / up $micSent / '
         'up-while-reply $_micSentWhileSpeaking / '
-        'drain ${stats['tailMs'] ?? 0}ms · self $_selfTurns';
+        'drain ${stats['tailMs'] ?? 0}ms · '
+        'dev ${stats['devRate'] ?? '?'}Hz · self $_selfTurns';
   }
 
   Widget _errorBar(BuildContext context) {
