@@ -791,4 +791,132 @@ class _DesignSheet extends StatelessWidget {
     );
   });
 
+  testWidgets('12 icon mic sparkle', (tester) async {
+    await shotCompact(
+      tester,
+      const _HeaderIconOption(icon: _IconMicSparkle()),
+      '12-icon-mic-sparkle',
+    );
+  });
+
+  testWidgets('13 icon sparkle', (tester) async {
+    await shotCompact(
+      tester,
+      const _HeaderIconOption(icon: _IconSparkle()),
+      '13-icon-sparkle',
+    );
+  });
+
+  testWidgets('14 icon ai badge', (tester) async {
+    await shotCompact(
+      tester,
+      const _HeaderIconOption(icon: _IconBadge()),
+      '14-icon-ai-badge',
+    );
+  });
+
+}
+/// The header icon candidates: the same 34x34 rounded square as the mic that
+/// is there today, white on the navy bar, beside the notification bell.
+class _HeaderIconOption extends StatelessWidget {
+  const _HeaderIconOption({required this.icon});
+
+  final Widget icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppCustomAppBar(
+        title: 'الرئيسية',
+        subtitle: 'مزرعة الخير',
+        showBackButton: false,
+        actions: [
+          IconButton(
+            onPressed: () {},
+            icon: const Icon(
+              Icons.notifications_none_rounded,
+              color: Colors.white,
+            ),
+          ),
+          icon,
+        ],
+      ),
+      body: Container(color: const Color(0xFFF3F7F4)),
+    );
+  }
+}
+
+class _IconMicSparkle extends StatelessWidget {
+  const _IconMicSparkle();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        color: const Color(0x29FFFFFF),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: const Stack(
+        children: [
+          Center(
+            child: Icon(Icons.mic_rounded, size: 18, color: Colors.white),
+          ),
+          Positioned(
+            top: 3,
+            right: 3,
+            child: Icon(Icons.auto_awesome, size: 9, color: Colors.white),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _IconSparkle extends StatelessWidget {
+  const _IconSparkle();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        color: const Color(0x29FFFFFF),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: const Icon(
+        Icons.auto_awesome_rounded,
+        size: 18,
+        color: Colors.white,
+      ),
+    );
+  }
+}
+
+class _IconBadge extends StatelessWidget {
+  const _IconBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 34,
+      height: 34,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: const Color(0x29FFFFFF),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: const Text(
+        'AI',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.5,
+        ),
+      ),
+    );
+  }
 }
