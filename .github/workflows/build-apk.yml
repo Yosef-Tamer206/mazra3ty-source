@@ -49,6 +49,21 @@ jobs:
           cache: true
       - run: flutter --version
       - run: flutter pub get
+      - name: Prove the voice path before it is built
+        # The whole path is exercised here: against a fake network for every
+        # branch, and against the real API when the key secret is present. A
+        # red test stops the APK, so he is never handed a guess again.
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          flutter test test/voice_client_test.dart
+          if [ -n "${GEMINI_API_KEY:-}" ]; then
+            flutter test test/voice_live_test.dart \
+              --dart-define=GEMINI_API_KEY="$GEMINI_API_KEY"
+          else
+            echo "No key secret in this run; the live test is skipped."
+          fi
       - name: Write release signing config
         run: |
           mkdir -p "$RUNNER_TEMP/sign"
