@@ -81,7 +81,7 @@ class VoiceEngine(
     // How much audio is held before playback starts. Latency is the price of
     // a weak line; a hole in the middle of a sentence is what he will not
     // accept, so the reserve starts at two seconds and only ever grows.
-    @Volatile private var reserveMs = 2000
+    @Volatile private var reserveMs = 400
     private var tailMs = 0L
     private var bufferMs = 0L
 
@@ -161,7 +161,7 @@ class VoiceEngine(
         lastArrival.set(0)
         bytesIn.set(0)
         tailMs = 0
-        reserveMs = 2000
+        reserveMs = 400
         ring.clear()
         val micOk = openMic()
         val outOk = openTrack()
@@ -382,8 +382,8 @@ class VoiceEngine(
             if (gap > maxGapMs.get()) maxGapMs.set(gap)
             if (gap > 40) gapsOver40.incrementAndGet()
             if (gap > 1000) {
-                val grown = max(reserveMs * 2, 4000)
-                reserveMs = min(8000, grown)
+                val grown = max(reserveMs * 2, 800)
+                reserveMs = min(1200, grown)
             }
         }
         chunks.incrementAndGet()
