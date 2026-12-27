@@ -124,6 +124,11 @@ class GeminiLiveClient {
   /// The address this session resolved to, kept for the whole visit.
   InternetAddress? _address;
 
+  /// Where he is right now: which farm, which role, which farms he belongs to.
+  /// It rides on the system instruction of every connect, so the assistant
+  /// knows the farm without asking a tool.
+  String extraContext = '';
+
   /// Network trouble, counted so one screenshot says whether his line is
   /// dropping: lookups that failed, and sockets that died under us.
   int lookupFailures = 0;
@@ -159,7 +164,11 @@ class GeminiLiveClient {
       },
       'systemInstruction': {
         'parts': [
-          {'text': AssistantTools.systemInstruction},
+          {
+            'text': extraContext.isEmpty
+                ? AssistantTools.systemInstruction
+                : '${AssistantTools.systemInstruction}\n\n$extraContext',
+          },
         ],
       },
       'tools': [
