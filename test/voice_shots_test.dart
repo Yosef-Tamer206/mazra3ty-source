@@ -438,6 +438,30 @@ void main() {
     await shotCompact(tester, const _DesignSheet(), '10-design-sheet');
   });
 
+  testWidgets('12 icon mic sparkle', (tester) async {
+    await shotCompact(
+      tester,
+      const _HeaderIconOption(icon: _IconMicSparkle()),
+      '12-icon-mic-sparkle',
+    );
+  });
+
+  testWidgets('13 icon sparkle', (tester) async {
+    await shotCompact(
+      tester,
+      const _HeaderIconOption(icon: _IconSparkle()),
+      '13-icon-sparkle',
+    );
+  });
+
+  testWidgets('14 icon ai badge', (tester) async {
+    await shotCompact(
+      tester,
+      const _HeaderIconOption(icon: _IconBadge()),
+      '14-icon-ai-badge',
+    );
+  });
+
 }
 
 // Kept in the repo so the renders can be produced again with one command.
@@ -788,30 +812,6 @@ class _DesignSheet extends StatelessWidget {
         onHangUp: () {},
       ),
       '11-assistant-call',
-    );
-  });
-
-  testWidgets('12 icon mic sparkle', (tester) async {
-    await shotCompact(
-      tester,
-      const _HeaderIconOption(icon: _IconMicSparkle()),
-      '12-icon-mic-sparkle',
-    );
-  });
-
-  testWidgets('13 icon sparkle', (tester) async {
-    await shotCompact(
-      tester,
-      const _HeaderIconOption(icon: _IconSparkle()),
-      '13-icon-sparkle',
-    );
-  });
-
-  testWidgets('14 icon ai badge', (tester) async {
-    await shotCompact(
-      tester,
-      const _HeaderIconOption(icon: _IconBadge()),
-      '14-icon-ai-badge',
     );
   });
 
