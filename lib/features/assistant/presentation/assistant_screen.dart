@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../../core/routes/app_routes.dart';
@@ -48,10 +51,24 @@ class _AssistantScreenState extends State<AssistantScreen> {
   bool _speaking = false;
   bool _ttsReady = false;
   final FlutterTts _tts = FlutterTts();
+  // The model answers with its own voice: 24 kHz PCM chunks that are collected
+  // for one turn and played back as a WAV file.
+  final AudioPlayer _player = AudioPlayer();
+  final BytesBuilder _audio = BytesBuilder(copy: false);
+  StreamSubscription<void>? _played;
+  bool _muted = false;
 
   @override
   void initState() {
     super.initState();
+    _played = _player.onPlayerComplete.listen((_) {
+      _muted = false;
+      if (!mounted) return;
+      setState(() {
+        _speaking = false;
+        _status = 'بتكلم…';
+      });
+    });
     _boot();
   }
 
@@ -61,6 +78,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _recorder?.dispose();
     _client?.close();
     _tts.stop();
+    _played?.cancel();
+    _player.dispose();
     _keyController.dispose();
     super.dispose();
   }
@@ -139,18 +158,90 @@ class _AssistantScreenState extends State<AssistantScreen> {
     await _prepareVoice();
     final client = GeminiLiveClient(
       apiKey: key,
-      onAudio: (_) {},
+      onAudio: (bytes) => _audio.add(bytes),
       onHeard: (text) => _addBubble(_Bubble(true, text)),
-      onReply: (text) {
-        _addBubble(_Bubble(false, text));
-        _speak(text);
-      },
+      onReply: _answer,
       onTool: _runTool,
       onState: _onLiveState,
     );
     _client = client;
     await client.connect();
     await _startMic();
+  }
+
+  /// The answer is the model's own voice. The phone's Arabic voice is only a
+  /// fallback for a reply that came back as text with no audio at all.
+  Future<void> _answer(String text) async {
+    final pcm = _audio.takeBytes();
+    if (pcm.isNotEmpty) {
+      await _play(pcm);
+      return;
+    }
+    if (text.isNotEmpty) {
+      await _speak(text);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _status = 'مفيش رد';
+      _error = 'الموديل مردش بصوت. جرب تقول تاني.';
+    });
+  }
+
+  Future<void> _play(Uint8List pcm24k) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/mazra3ty_reply.wav');
+      await file.writeAsBytes(_wav(pcm24k), flush: true);
+      _muted = true;
+      if (mounted) {
+        setState(() {
+          _speaking = true;
+          _status = 'بيرد…';
+          _error = null;
+        });
+      }
+      await _player.stop();
+      await _player.play(DeviceFileSource(file.path));
+    } catch (_) {
+      _muted = false;
+      if (!mounted) return;
+      setState(() {
+        _speaking = false;
+        _status = 'بتكلم…';
+        _error = 'مش قادر أشغل صوت الرد. جرب تاني.';
+      });
+    }
+  }
+
+  /// A 44-byte WAV header in front of the raw 24 kHz mono 16-bit PCM.
+  Uint8List _wav(Uint8List pcm, {int sampleRate = 24000, int channels = 1}) {
+    const bits = 16;
+    final byteRate = sampleRate * channels * bits ~/ 8;
+    final out = BytesBuilder(copy: false);
+    final header = ByteData(44);
+    void ascii(int at, String text) {
+      for (var i = 0; i < text.length; i++) {
+        header.setUint8(at + i, text.codeUnitAt(i));
+      }
+    }
+
+    ascii(0, 'RIFF');
+    header.setUint32(4, 36 + pcm.length, Endian.little);
+    ascii(8, 'WAVE');
+    ascii(12, 'fmt ');
+    header.setUint32(16, 16, Endian.little);
+    header.setUint16(20, 1, Endian.little);
+    header.setUint16(22, channels, Endian.little);
+    header.setUint32(24, sampleRate, Endian.little);
+    header.setUint32(28, byteRate, Endian.little);
+    header.setUint16(32, channels * bits ~/ 8, Endian.little);
+    header.setUint16(34, bits, Endian.little);
+    ascii(36, 'data');
+    header.setUint32(40, pcm.length, Endian.little);
+    out.add(header.buffer.asUint8List());
+    out.add(pcm);
+    return out.takeBytes();
   }
 
   /// The reply is spoken by the phone's own Arabic voice.
@@ -161,9 +252,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
       await _tts.setSpeechRate(0.5);
       await _tts.awaitSpeakCompletion(true);
       _tts.setCompletionHandler(() {
+        _muted = false;
         if (mounted) setState(() => _speaking = false);
       });
       _tts.setErrorHandler((_) {
+        _muted = false;
         if (mounted) setState(() => _speaking = false);
       });
       _ttsReady = true;
@@ -175,10 +268,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
   Future<void> _speak(String text) async {
     if (!_ttsReady || text.isEmpty) return;
     try {
+      _muted = true;
       if (mounted) setState(() => _speaking = true);
       await _tts.stop();
       await _tts.speak(text);
     } catch (_) {
+      _muted = false;
       if (mounted) setState(() => _speaking = false);
     }
   }
@@ -198,7 +293,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
           numChannels: 1,
         ),
       );
-      _micSub = stream.listen((chunk) => _client?.sendAudio(chunk));
+      _micSub = stream.listen((chunk) {
+        // The speaker is playing the model's own voice: sending that back
+        // makes it answer itself.
+        if (_muted) return;
+        _client?.sendAudio(chunk);
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() => _error = 'مش قادر أفتح المايك.');
@@ -690,6 +790,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _error = null;
       _status = 'بحمّل…';
     });
+    _audio.clear();
+    _muted = false;
+    await _player.stop();
     await _micSub?.cancel();
     _micSub = null;
     await _client?.close();
@@ -698,6 +801,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   Future<void> _closeSession() async {
     await _tts.stop();
+    _muted = false;
+    await _player.stop();
     await _micSub?.cancel();
     _micSub = null;
     await _client?.close();
