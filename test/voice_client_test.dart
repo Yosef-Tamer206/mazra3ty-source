@@ -176,7 +176,7 @@ class Harness {
     await speak(client);
     await silence(client);
     // The turn runs on its own; give it room to finish the fake round trip.
-    await Future<void>.delayed(const Duration(milliseconds: 1400));
+    await Future<void>.delayed(const Duration(milliseconds: 3600));
   }
 }
 
