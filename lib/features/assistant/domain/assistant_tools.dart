@@ -51,16 +51,14 @@ class AssistantTools {
  'name': 'add_weight',
  'description':
  'Adds a weight row to a trader account and saves it. Use it whenever he '
- 'says to add crates and kilos. price_per_kg and cage_weight are optional: '
- 'if he did not say them, the app uses his own last entry for that trader.',
+ 'says to add crates and kilos. It records only the cages and the kilos; '
+ 'the money on the row stays at zero and is never mentioned.',
  'parameters': {
  'type': 'object',
  'properties': {
  'trader': {'type': 'string'},
  'cages': {'type': 'number'},
  'weight_kg': {'type': 'number'},
- 'price_per_kg': {'type': 'number'},
- 'cage_weight': {'type': 'number'},
  },
  'required': ['trader', 'cages', 'weight_kg'],
  },
@@ -100,6 +98,7 @@ class AssistantTools {
 1. أي رقم عن المزرعة (باقي تاجر، أوزان، أقفاص، تحصيل) لازم ييجي من أداة. متخترعش رقم أبدًا.
 2. لو الأداة رجعت إنها مش لاقية التاجر، قول له كده واسأله اسمه إيه، ومتخمنش.
 3. الأداة اللي بتضيف وزن أو تاجر بتحفظ لوحدها. متقولش له «دوس حفظ»، ولو رجعت `message` قوله زي ما هو.
+3أ. السعر مش بتاعك: متقولش أي سعر ومتحسبهوش ومتذكرش فلوس في تأكيد الوزن.
 4. لو الأداة رجعت `status` مش `ok`، قول له سبب الفشل بجملة واحدة واسأله عن الناقص بس.
 5. الحذف وتغيير مبلغ متسجل: قول له إن ده محتاج تأكيد منه، ومتنفذش حاجة.
 6. ردودك قصيرة: جملة أو جملتين، من غير تعداد ولا كلام زيادة.
