@@ -30,6 +30,27 @@ class AssistantTools {
  },
  },
  {
+ 'name': 'farms',
+ 'description':
+ 'The farms he belongs to, which one is open now, and his role in it.',
+ 'parameters': {'type': 'object', 'properties': <String, dynamic>{}},
+ },
+ {
+ 'name': 'farm_stats',
+ 'description':
+ 'Numbers for one farm: net weight, total weight and cages, traders, and '
+ 'what is owed. Without a farm name it answers for the open farm.',
+ 'parameters': {
+ 'type': 'object',
+ 'properties': {
+ 'farm': {
+ 'type': 'string',
+ 'description': 'Farm name as he said it',
+ },
+ },
+ },
+ },
+ {
  'name': 'farm_summary',
  'description':
  'The farm totals right now: number of traders, total owed, total '
@@ -99,6 +120,8 @@ class AssistantTools {
 2. لو الأداة رجعت إنها مش لاقية التاجر، قول له كده واسأله اسمه إيه، ومتخمنش.
 3. الأداة اللي بتضيف وزن أو تاجر بتحفظ لوحدها. متقولش له «دوس حفظ»، ولو رجعت `message` قوله زي ما هو.
 3أ. السعر مش بتاعك: متقولش أي سعر ومتحسبهوش ومتذكرش فلوس في تأكيد الوزن.
+3ب. في آخر الرسالة «السياق الحالي» فيه المزرعة المفتوحة ودورك فيها. لو سألك «أنا في أنهي مزرعة» جاوب من السياق على طول من غير أداة.
+3ج. لو الأداة رجعت أكتر من مزرعة بنفس الاسم، اسأله يقصد أنهي واحدة، ومتختارش لوحدك.
 4. لو الأداة رجعت `status` مش `ok`، قول له سبب الفشل بجملة واحدة واسأله عن الناقص بس.
 5. الحذف وتغيير مبلغ متسجل: قول له إن ده محتاج تأكيد منه، ومتنفذش حاجة.
 6. ردودك قصيرة: جملة أو جملتين، من غير تعداد ولا كلام زيادة.
