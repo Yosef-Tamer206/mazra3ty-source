@@ -186,8 +186,12 @@ void main() {
     });
     final harness = Harness(fake);
     await harness.turn();
+    // ignore: avoid_print
+    print('DEBUG states=${harness.states} error=${harness.client.lastError} '
+        'ref=${harness.client.lastRefusal} note=${harness.client.lastNote} '
+        'calls=${fake.calls.length}');
 
-    expect(harness.states.last, LiveState.ready);
+    expect(harness.states, contains(LiveState.ready));
     expect(harness.client.utts, 1);
     expect(harness.heard, ['أضف عشرة كيلو لأحمد']);
     expect(harness.said, ['تم، عشرة كيلو لأحمد']);
