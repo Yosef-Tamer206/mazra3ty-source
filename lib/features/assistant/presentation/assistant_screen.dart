@@ -31,8 +31,8 @@ class AssistantScreen extends StatefulWidget {
 
 class _Bubble {
   final bool fromUser;
-  final String text;
-  const _Bubble(this.fromUser, this.text);
+  String text;
+  _Bubble(this.fromUser, this.text);
 }
 
 class _AssistantScreenState extends State<AssistantScreen> {
@@ -41,6 +41,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
   // draw (and the tests must run) before any microphone exists.
   AudioRecorder? _recorder;
   final List<_Bubble> _bubbles = [];
+  int? _heardIndex;
   final ValueNotifier<double> _micLevel = ValueNotifier<double>(0);
   final FlutterTts _tts = FlutterTts();
   final PcmPlayer _player = PcmPlayer();
@@ -65,6 +66,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
   Map<String, dynamic>? _audioStats;
   int _reconnects = 0;
   int _bargeHits = 0;
+  int _micSeen = 0;
+  int _micHeld = 0;
+  int _micSent = 0;
   // While the reply plays the model gets nothing at all. Barge-in is decided
   // here, from the microphone, against the echo the speaker itself produces.
   double _echoPeak = 0;
@@ -172,7 +176,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     final client = GeminiLiveClient(
       apiKey: key,
       onAudio: _onAudio,
-      onHeard: (text) => _addBubble(_Bubble(true, text)),
+      onHeard: _appendHeard,
       onReply: _answer,
       onInterrupted: _stopSpeaking,
       onAudioFormat: (mime) {
@@ -224,6 +228,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         ),
       );
       _micSub = stream.listen((chunk) {
+        _micSeen++;
         final level = _rms(chunk);
         if (level > _micLevel.value) _micLevel.value = level;
         if (_speaking) {
@@ -234,6 +239,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
           final elapsed = startedAt == null
               ? 0
               : DateTime.now().difference(startedAt).inMilliseconds;
+          _micHeld++;
           if (_calibrating) {
             if (level > _echoPeak) _echoPeak = level;
             if (elapsed > 500) _calibrating = false;
@@ -249,6 +255,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
               _bargeHits = 0;
               _stopSpeaking();
               _client?.inputMuted = false;
+              // He took the turn: the tail guard from the reply he cut off
+              // must not swallow what he is saying now.
+              _tailGuardUntil = null;
+              _micSent++;
               _client?.sendAudio(chunk);
             }
           } else {
@@ -259,9 +269,16 @@ class _AssistantScreenState extends State<AssistantScreen> {
         // The speaker keeps sounding for a moment after the last chunk; do not
         // let that tail reach the model either.
         final guard = _tailGuardUntil;
-        if (guard != null && DateTime.now().isBefore(guard)) return;
+        if (guard != null && DateTime.now().isBefore(guard)) {
+          _micHeld++;
+          return;
+        }
         _bargeHits = 0;
-        if (_muted) return;
+        if (_muted) {
+          _micHeld++;
+          return;
+        }
+        _micSent++;
         _client?.sendAudio(chunk);
       });
       _levelTimer ??= Timer.periodic(const Duration(milliseconds: 120), (_) {
@@ -347,6 +364,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _client?.inputMuted = true;
       // The first half second of the reply is the speaker's own echo: it sets
       // the floor that his voice has to clear to take the turn.
+      _heardIndex = null;
       _echoPeak = 0;
       _calibrating = true;
       _playbackAt = DateTime.now();
@@ -355,7 +373,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       // model's own voice plays. The model hears nothing: it is digital
       // silence, and the hard mute still decides what it may hear.
       _keepAlive?.cancel();
-      _keepAlive = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      _keepAlive = Timer.periodic(const Duration(milliseconds: 1000), (_) {
         if (!_speaking) return;
         _client?.sendKeepAlive();
       });
@@ -379,6 +397,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 
   Future<void> _answer(String text) async {
+    _heardIndex = null;
     final hadAudio = _audioStarted;
     _audioStarted = false;
     if (hadAudio) {
@@ -462,9 +481,20 @@ class _AssistantScreenState extends State<AssistantScreen> {
     }
   }
 
-  void _addBubble(_Bubble bubble) {
-    if (!mounted) return;
-    setState(() => _bubbles.add(bubble));
+  /// The recogniser streams an utterance in pieces; he should see one card
+  /// that grows, not a pile of fragments.
+  void _appendHeard(String text) {
+    final piece = text.trim();
+    if (piece.isEmpty || !mounted) return;
+    setState(() {
+      final index = _heardIndex;
+      if (index != null && index < _bubbles.length) {
+        _bubbles[index].text = '${_bubbles[index].text} $piece'.trim();
+      } else {
+        _bubbles.add(_Bubble(true, piece));
+        _heardIndex = _bubbles.length - 1;
+      }
+    });
   }
 
   // ----------------------------------------------------------- the tools
@@ -767,11 +797,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
   String? _diagnostics() {
     final stats = _audioStats;
     if (stats == null) return null;
+    final micSeen = _micSeen;
+    final micHeld = _micHeld;
+    final micSent = _micSent;
     return '${_audioFormat ?? 'pcm'} · chunks ${stats['chunks']} · '
         'gaps>40ms ${stats['gapsOver40']} (max ${stats['maxGapMs']}ms) · '
         'underruns ${stats['underruns']} · drops ${stats['drops']} · '
         'buf ${stats['bufferMs']}ms · lead ${stats['leadMs'] ?? '?'}ms · '
-        'fwd ${_client?.framesSent ?? 0} / muted ${_client?.framesMuted ?? 0}';
+        'mic $micSeen / held $micHeld / up $micSent';
   }
 
   Widget _errorBar(BuildContext context) {
