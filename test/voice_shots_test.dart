@@ -438,6 +438,22 @@ void main() {
     await shotCompact(tester, const _DesignSheet(), '10-design-sheet');
   });
 
+  testWidgets('11 the built call screen', (tester) async {
+    await shotCompact(
+      tester,
+      AssistantCallView(
+        caption: 'بتسمعك…',
+        level: ValueNotifier<double>(0.35),
+        heard: const [
+          'ضيف وزن ٢٥٠ كيلو لأحمد وليد',
+          'وكم باقي على محمود سيد؟',
+        ],
+        onHangUp: () {},
+      ),
+      '11-assistant-call',
+    );
+  });
+
   testWidgets('12 icon mic sparkle', (tester) async {
     await shotCompact(
       tester,
@@ -799,22 +815,6 @@ class _DesignSheet extends StatelessWidget {
       ),
     );
   }
-  testWidgets('11 the built call screen', (tester) async {
-    await shotCompact(
-      tester,
-      AssistantCallView(
-        caption: 'بتسمعك…',
-        level: ValueNotifier<double>(0.35),
-        heard: const [
-          'ضيف وزن ٢٥٠ كيلو لأحمد وليد',
-          'وكم باقي على محمود سيد؟',
-        ],
-        onHangUp: () {},
-      ),
-      '11-assistant-call',
-    );
-  });
-
 }
 /// The header icon candidates: the same 34x34 rounded square as the mic that
 /// is there today, white on the navy bar, beside the notification bell.
