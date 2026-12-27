@@ -49,7 +49,7 @@ class VoiceEngine(
 
     private var track: AudioTrack? = null
     private var feedThread: Thread? = null
-    private val ring = Ring(1 shl 19)
+    private val ring = Ring(1 shl 22)
 
     private val turnGen = AtomicInteger(0)
 
@@ -72,7 +72,10 @@ class VoiceEngine(
     private val lastArrival = AtomicLong(0)
     private val bytesIn = AtomicLong(0)
     private var underrunsAtStart = 0
-    private var leadMs = 1000
+    // How much audio is held before playback starts. Latency is the price of
+    // a weak line; a hole in the middle of a sentence is what he will not
+    // accept, so the reserve starts at two seconds and only ever grows.
+    @Volatile private var reserveMs = 2000
     private var tailMs = 0L
     private var bufferMs = 0L
 
@@ -95,8 +98,8 @@ class VoiceEngine(
         "gapsOver40" to gapsOver40.get(),
         "maxGapMs" to maxGapMs.get(),
         "underruns" to underruns(),
-        "bufferMs" to bufferMs,
-        "leadMs" to leadMs,
+        "bufferMs" to reserveMs,
+        "leadMs" to reserveMs,
         "tailMs" to tailMs,
         "devRate" to deviceRate,
         "mode" to audioMode(),
@@ -137,6 +140,7 @@ class VoiceEngine(
         lastArrival.set(0)
         bytesIn.set(0)
         tailMs = 0
+        reserveMs = 2000
         ring.clear()
         val micOk = openMic()
         val outOk = openTrack()
@@ -340,7 +344,10 @@ class VoiceEngine(
             val gap = now - previous
             if (gap > maxGapMs.get()) maxGapMs.set(gap)
             if (gap > 40) gapsOver40.incrementAndGet()
-            if (gap > 500 && leadMs < 1500) leadMs = 1500
+            if (gap > 1000) {
+                val grown = max(reserveMs * 2, 4000)
+                reserveMs = min(8000, grown)
+            }
         }
         chunks.incrementAndGet()
         bytesIn.addAndGet(pcm.size.toLong())
@@ -411,7 +418,7 @@ class VoiceEngine(
                 // Wait for the reserve so a jittery socket does not open with a
                 // hole; a reply shorter than the reserve still has to be heard,
                 // so the end of the turn starts it as well.
-                val reserve = deviceRate * 2 * leadMs / 1000
+                val reserve = deviceRate * 2 * reserveMs / 1000
                 if (ring.available() == 0) {
                     Thread.sleep(5)
                     continue
