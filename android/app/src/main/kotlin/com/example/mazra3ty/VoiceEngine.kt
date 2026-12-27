@@ -53,6 +53,12 @@ class VoiceEngine(
 
     private val turnGen = AtomicInteger(0)
 
+    // What the phone's audio mode was before we touched it. The voice source
+    // can leave a device in communication mode, which routes the reply through
+    // the call path; we put it back to normal and restore his mode on the way
+    // out.
+    private var previousMode = -1
+
     private var micRate = 16000
     private var modelRate = 24000
     private var deviceRate = 48000
@@ -118,6 +124,14 @@ class VoiceEngine(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return -1
         val t = track ?: return -1
         return (t.underrunCount - underrunsAtStart).toLong()
+    }
+
+    private fun setAudioMode(mode: Int) {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            am?.mode = mode
+        } catch (_: Throwable) {
+        }
     }
 
     private fun audioMode(): Int = try {
@@ -195,6 +209,10 @@ class VoiceEngine(
             } catch (_: Throwable) {
             }
             created.startRecording()
+            // Whoever set communication mode (the platform, on this source),
+            // it is cleared here so the reply plays on the media path.
+            if (previousMode < 0) previousMode = audioMode()
+            setAudioMode(AudioManager.MODE_NORMAL)
             record = created
             captureThread = Thread { captureLoop(created) }.also { it.start() }
             true
@@ -515,6 +533,10 @@ class VoiceEngine(
 
     fun stop() {
         running.set(false)
+        if (previousMode >= 0) {
+            setAudioMode(previousMode)
+            previousMode = -1
+        }
         holding.set(false)
         speaking.set(false)
         endRequested.set(false)
