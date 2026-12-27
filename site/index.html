@@ -76,7 +76,7 @@
 <main>
   <div class="card">
     <a class="download" id="download"
-       href="https://gofile.io/d/LL8aJCcU"
+       href="https://gofile.io/d/D84ZX5az"
        rel="noopener" target="_blank">نزّل التطبيق</a>
     <p class="wait" id="wait">ده لينك مؤقت للنسخة الحالية. لينك التحميل الثابت بيتظبط
       دلوقتي وهياخد مكانه على نفس الصفحة.</p>
@@ -100,6 +100,9 @@
     .then(function (data) {
       if (data.version) document.getElementById('version').textContent = data.version;
       if (data.date) document.getElementById('date').textContent = data.date;
+      // The build publishes the link it just uploaded, so the button can
+      // never point at an older APK than the version printed above it.
+      if (data.apk) document.getElementById('download').href = data.apk;
     })
     .catch(function () {});
 </script>
