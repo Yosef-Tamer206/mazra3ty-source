@@ -203,6 +203,9 @@ class GeminiLiveClient {
     framesMuted = 0;
     _minimal = minimal;
     _failed = false;
+    // A turn dropped on one socket must never silence the first answer on the
+    // next one.
+    suppressTurn = false;
     onState(LiveState.connecting, null);
     try {
       final key = apiKey.trim();
@@ -295,6 +298,9 @@ class GeminiLiveClient {
         text.contains('WebSocketChannelException') ||
         text.contains('Connection')) {
       netDrops++;
+      // The address we pinned may belong to a network he has left; drop it so
+      // the next attempt looks the name up again.
+      _address = null;
       return 'النت فصل، بحاول تاني…';
     }
     return null;
