@@ -81,7 +81,8 @@ class MainActivity : FlutterActivity() {
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        val bufferSize = if (minBuffer > 0) minBuffer * 2 else 16384
+        // Half a second of room, so a jittery socket cannot starve the sink.
+        val bufferSize = if (minBuffer > 0) minBuffer * 4 else 48000
         val created = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -100,12 +101,26 @@ class MainActivity : FlutterActivity() {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         track = created
-        created.play()
+        // A quarter second of lead is collected before the first sample plays,
+        // so the gaps in the network never reach his ears.
+        val lead = bufferSize / 4
         writer = Thread {
             try {
+                android.os.Process.setThreadPriority(
+                    android.os.Process.THREAD_PRIORITY_AUDIO
+                )
+                var playing = false
+                var queued = 0
+                val held = ArrayList<ByteArray>()
                 while (true) {
                     val chunk = queue.take()
                     if (chunk.isEmpty()) {
+                        for (part in held) created.write(part, 0, part.size)
+                        held.clear()
+                        if (!playing) {
+                            created.play()
+                            playing = true
+                        }
                         val current = track
                         track = null
                         try {
@@ -119,13 +134,17 @@ class MainActivity : FlutterActivity() {
                         main.post { channel?.invokeMethod("finished", null) }
                         return@Thread
                     }
-                    val current = track
-                    if (current != null) {
-                        try {
-                            current.write(chunk, 0, chunk.size)
-                        } catch (_: Exception) {
-                            return@Thread
+                    if (!playing) {
+                        held.add(chunk)
+                        queued += chunk.size
+                        if (queued >= lead) {
+                            for (part in held) created.write(part, 0, part.size)
+                            held.clear()
+                            created.play()
+                            playing = true
                         }
+                    } else {
+                        created.write(chunk, 0, chunk.size)
                     }
                 }
             } catch (_: InterruptedException) {
