@@ -62,7 +62,8 @@ class GeminiLiveClient {
     this.onAudioFormat,
     this.model = 'gemini-helium',
     this.socketFactory,
-  });
+    http.Client? httpClient,
+  }) : _http = httpClient ?? http.Client();
 
   static const String _host =
       'https://generativelanguage.googleapis.com/v1beta';
@@ -111,6 +112,10 @@ class GeminiLiveClient {
 
   final LiveSocket Function(Uri uri)? socketFactory;
 
+  /// The network underneath, so the whole path can be exercised against a
+  /// fake in a test instead of only on a phone.
+  final http.Client _http;
+
   /// While this is true nothing from the microphone is kept, no matter who
   /// calls sendAudio.
   bool inputMuted = false;
@@ -150,7 +155,7 @@ class GeminiLiveClient {
   final List<Map<String, dynamic>> _history = <Map<String, dynamic>>[];
   int _speechMs = 0;
   int _quietMs = 0;
-  double _floor = 0;
+  double _floor = 0.0015;
   double _peak = 0;
   double _bufferPeak = 0;
   bool _busy = false;
@@ -158,6 +163,7 @@ class GeminiLiveClient {
   bool _ready = false;
   int _gen = 0;
   int _status = 0;
+  bool _retryable = false;
 
   bool get isOpen => _ready && !_disposed;
 
@@ -192,7 +198,9 @@ class GeminiLiveClient {
     framesMuted = 0;
     _speechMs = 0;
     _quietMs = 0;
-    _floor = 0;
+    _floor = 0.0015;
+    _peak = 0;
+    _bufferPeak = 0;
     _utter.clear();
     onState(LiveState.connecting, null);
     _ready = true;
@@ -214,7 +222,7 @@ class GeminiLiveClient {
     // so his voice stands out on a farm and not only in a quiet room. The
     // threshold also follows the loudest thing heard this session, because a
     // quiet phone never reaches a fixed number that was picked for a loud one.
-    if (_floor == 0 || level < _floor) {
+    if (level < _floor) {
       _floor = level;
     } else {
       _floor = _floor + (level - _floor) * 0.02;
@@ -282,15 +290,23 @@ class GeminiLiveClient {
       if (raw == null) {
         // A refusal is not his line: name it so it shows on the line instead
         // of being guessed at.
+        final busy = lastRefusal == 429 || lastRefusal >= 500;
         lastNote = lastRefusal == 0 ? 'net' : 'ref $lastRefusal';
         onState(
           LiveState.failed,
           lastRefusal == 0
               ? 'النت فصل، جرب تاني.'
-              : 'جوجل رفضت الطلب ($lastRefusal). جرب تاني.',
+              : busy
+                  ? 'جوجل مشغولة دلوقتي. جرب تاني.'
+                  : 'جوجل رفضت الطلب ($lastRefusal). جرب تاني.',
         );
-        // Silence is the worst answer there is: the phone says it out loud.
-        onReply('مش قادر أوصل دلوقتي. جرب تاني.');
+        // Silence is the worst answer there is: the phone says it out loud,
+        // and it says which of the two it was.
+        onReply(
+          busy
+              ? 'جوجل مشغولة دلوقتي، بحاول تاني.'
+              : 'مش قادر أوصل دلوقتي. جرب تاني.',
+        );
         return;
       }
       final parsed = _parse(raw);
@@ -341,7 +357,9 @@ class GeminiLiveClient {
 
   /// The audio of what he said goes up whole, and the answer comes back as
   /// text. A tool call is answered here, then the same request runs again.
-  Future<String?> _ask(Uint8List audio) async {
+  Future<String?> _ask(Uint8List pcm16k) => _askWav(_wav(pcm16k));
+
+  Future<String?> _askWav(Uint8List wav) async {
     final contents = <Map<String, dynamic>>[..._history];
     contents.add({
       'role': 'user',
@@ -351,7 +369,7 @@ class GeminiLiveClient {
             // A container, not bare samples: generateContent documents
             // audio/wav, and a header costs forty-four bytes.
             'mimeType': 'audio/wav',
-            'data': base64Encode(_wav(audio)),
+            'data': base64Encode(wav),
           },
         },
       ],
@@ -398,46 +416,67 @@ class GeminiLiveClient {
     return null;
   }
 
+  /// Every model in the chain gets a turn: a model at peak demand is not a
+  /// model this key cannot use, and his question must not die because of it.
   Future<List<Map<String, dynamic>>?> _brain(
     List<Map<String, dynamic>> contents,
   ) async {
     for (final candidate in _brains) {
-      final body = <String, dynamic>{
-        'systemInstruction': {
-          'parts': [
-            {'text': _instruction()},
-          ],
-        },
-        'contents': contents,
-        'tools': [
-          {'functionDeclarations': AssistantTools.declarations},
-        ],
-        'generationConfig': {'temperature': 0.4},
-      };
-      final res = await _post('models/$candidate:generateContent', body);
-      if (res == null) {
-        // A model this key cannot reach, or one that will not take audio, is
-        // worth one more try with another.
-        if (_status == 404 || _status == 400) continue;
-        return null;
-      }
-      brain = candidate;
-      final candidates = res['candidates'];
-      if (candidates is! List || candidates.isEmpty) {
-        return <Map<String, dynamic>>[];
-      }
-      final first = candidates.first;
-      if (first is! Map) return <Map<String, dynamic>>[];
-      final content = first['content'];
-      if (content is! Map) return <Map<String, dynamic>>[];
-      final parts = content['parts'];
-      if (parts is! List) return <Map<String, dynamic>>[];
-      return [
-        for (final part in parts)
-          if (part is Map) Map<String, dynamic>.from(part),
-      ];
+      final parts = await _brainOnce(candidate, contents);
+      if (parts != null) return parts;
+      if (!_retryable) return null;
+    }
+    // All of them busy or refusing: one more go at the first after a breath,
+    // because a spike is usually gone by the next second.
+    if (_retryable) {
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      final parts = await _brainOnce(_brains.first, contents);
+      if (parts != null) return parts;
     }
     return null;
+  }
+
+  Future<List<Map<String, dynamic>>?> _brainOnce(
+    String candidate,
+    List<Map<String, dynamic>> contents,
+  ) async {
+    final body = <String, dynamic>{
+      'systemInstruction': {
+        'parts': [
+          {'text': _instruction()},
+        ],
+      },
+      'contents': contents,
+      'tools': [
+        {'functionDeclarations': AssistantTools.declarations},
+      ],
+      'generationConfig': {'temperature': 0.4},
+    };
+    final res = await _post('models/$candidate:generateContent', body);
+    if (res == null) {
+      // Another model may well answer where this one would not.
+      _retryable = _status == 400 ||
+          _status == 404 ||
+          _status == 429 ||
+          _status >= 500;
+      return null;
+    }
+    _retryable = false;
+    brain = candidate;
+    final candidates = res['candidates'];
+    if (candidates is! List || candidates.isEmpty) {
+      return <Map<String, dynamic>>[];
+    }
+    final first = candidates.first;
+    if (first is! Map) return <Map<String, dynamic>>[];
+    final content = first['content'];
+    if (content is! Map) return <Map<String, dynamic>>[];
+    final parts = content['parts'];
+    if (parts is! List) return <Map<String, dynamic>>[];
+    return [
+      for (final part in parts)
+        if (part is Map) Map<String, dynamic>.from(part),
+    ];
   }
 
   /// The voice of the reply: one request, one whole file, no stream. Null
@@ -517,7 +556,7 @@ class GeminiLiveClient {
     // that form is the one proven to work with this key.
     final uri = Uri.parse('$_host/$path?key=${Uri.encodeQueryComponent(key)}');
     try {
-      final res = await http
+      final res = await _http
           .post(
             uri,
             headers: {'content-type': 'application/json'},
@@ -701,6 +740,13 @@ class GeminiLiveClient {
     final value = math.sqrt(sum / (pcm.length / 2)) / 32768.0;
     return value > 1.0 ? 1.0 : value;
   }
+
+  /// The voice on its own: text in, the reply's samples out. Used by the
+  /// live test that runs in CI with the real key.
+  Future<Uint8List?> voiceForTest(String text) => _say(text);
+
+  /// The brain on its own: a WAV of someone speaking in, the reply text out.
+  Future<String?> hearForTest(Uint8List wav) => _askWav(wav);
 
   Future<void> close() async {
     _disposed = true;
