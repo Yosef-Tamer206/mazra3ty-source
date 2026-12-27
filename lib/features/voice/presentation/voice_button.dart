@@ -41,10 +41,26 @@ class VoiceButton extends StatelessWidget {
                   ]
                 : null,
           ),
-          child: Icon(
-            Icons.mic_rounded,
-            size: 18,
-            color: listening ? c.primary : Colors.white,
+          // The sparkle in the corner is what says "this one is AI": a plain
+          // mic reads as dictation, which is the old offline parser.
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Icon(
+                Icons.mic_rounded,
+                size: 18,
+                color: listening ? c.primary : Colors.white,
+              ),
+              Positioned(
+                top: 4,
+                right: 4,
+                child: Icon(
+                  Icons.auto_awesome,
+                  size: 8,
+                  color: listening ? c.primary : Colors.white,
+                ),
+              ),
+            ],
           ),
         ),
       ),
