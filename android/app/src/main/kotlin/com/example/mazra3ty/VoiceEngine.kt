@@ -298,7 +298,7 @@ class VoiceEngine(
                         bargeHits = 0
                         // He took the turn: the reply stops here, and this very
                         // frame is the first thing the model hears.
-                        stopTurn(notify: false)
+                        stopTurn(false)
                         bargeIns.incrementAndGet()
                         emit(mapOf("type" to "barge"))
                         micSent.incrementAndGet()
@@ -426,7 +426,7 @@ class VoiceEngine(
                 }
             }
             val room = try {
-                out.availableForWrite()
+                out.getAvailableForWrite()
             } catch (_: Throwable) {
                 block.size
             }
