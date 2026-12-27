@@ -69,9 +69,12 @@ class GeminiLiveClient {
       'https://generativelanguage.googleapis.com/v1beta';
 
   /// Fast, multimodal and able to hear the uploaded audio directly.
+  /// Ordered by what this key can actually reach, measured against the real
+  /// API: the flash-lite models answer on the free tier where the bigger ones
+  /// come back 429 with a twelve-hour retry.
   static const List<String> _brains = [
-    'gemini-helium',
-    'gemini-4-neon',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
     'gemini-3.6-flash',
   ];
 
@@ -570,7 +573,9 @@ class GeminiLiveClient {
             headers: {'content-type': 'application/json'},
             body: jsonEncode(body),
           )
-          .timeout(const Duration(seconds: 15));
+          // Long enough for a slow answer, short enough that a model which
+          // never answers does not swallow the whole turn.
+          .timeout(const Duration(seconds: 12));
       _status = res.statusCode;
       // Decoded as UTF-8 whatever the header says: the answer is Arabic, and
       // a body read with the wrong charset turns it into question marks.
