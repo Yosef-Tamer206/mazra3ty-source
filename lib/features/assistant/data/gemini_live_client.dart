@@ -220,6 +220,22 @@ class GeminiLiveClient {
     }));
   }
 
+  /// Digital silence, sent even while the microphone is muted: it keeps the
+  /// mobile network's flow alive so a carrier cannot throttle the downstream
+  /// while the reply plays, and the model still hears nothing.
+  void sendKeepAlive() {
+    final socket = _socket;
+    if (socket == null || _disposed) return;
+    socket.send(jsonEncode({
+      'realtimeInput': {
+        'audio': {
+          'data': base64Encode(Uint8List(1600)),
+          'mimeType': 'audio/pcm;rate=16000',
+        },
+      },
+    }));
+  }
+
   void endAudio() {
     final socket = _socket;
     if (socket == null || _disposed) return;
