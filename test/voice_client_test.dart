@@ -230,7 +230,7 @@ void main() {
     await harness.turn();
 
     expect(brainCalls, 2);
-    expect(harness.client.brain, 'gemini-4-neon');
+    expect(harness.client.brain, 'gemini-3.1-flash-lite');
     expect(harness.said, ['أهلاً يا يوسف']);
   });
 
