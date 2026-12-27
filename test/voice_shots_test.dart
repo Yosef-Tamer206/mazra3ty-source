@@ -775,4 +775,20 @@ class _DesignSheet extends StatelessWidget {
       ),
     );
   }
+  testWidgets('11 the built call screen', (tester) async {
+    await shotCompact(
+      tester,
+      AssistantCallView(
+        caption: 'بتسمعك…',
+        level: ValueNotifier<double>(0.35),
+        heard: const [
+          'ضيف وزن ٢٥٠ كيلو لأحمد وليد',
+          'وكم باقي على محمود سيد؟',
+        ],
+        onHangUp: () {},
+      ),
+      '11-assistant-call',
+    );
+  });
+
 }
