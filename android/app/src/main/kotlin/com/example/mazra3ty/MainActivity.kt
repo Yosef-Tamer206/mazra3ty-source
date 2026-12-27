@@ -178,7 +178,7 @@ class MainActivity : FlutterActivity() {
             val held = ArrayList<ShortArray>()
             try {
                 android.os.Process.setThreadPriority(
-                    android.os.Process.THREAD_PRIORITY_AUDIO
+                    android.os.Process.THREAD_PRIORITY_URGENT_AUDIO
                 )
                 while (true) {
                     val chunk = queue.take()
@@ -225,7 +225,11 @@ class MainActivity : FlutterActivity() {
                             "bufferMs" to bufferMs,
                             "leadMs" to leadMs,
                             "tailMs" to tailMs,
-                            "devRate" to deviceRate
+                            "devRate" to deviceRate,
+                            // 0 is the normal media path; 3 means the phone
+                            // put us on the voice-call path, which is what
+                            // makes speech sound chopped.
+                            "mode" to audioMode()
                         )
                         track = null
                         release(created)
@@ -301,6 +305,16 @@ class MainActivity : FlutterActivity() {
             primed = true
             return out.toShortArray()
         }
+    }
+
+    private fun audioMode(): Int = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            getSystemService(AudioManager::class.java)?.mode ?: -1
+        } else {
+            -1
+        }
+    } catch (_: Throwable) {
+        -1
     }
 
     private fun release(created: AudioTrack) {
