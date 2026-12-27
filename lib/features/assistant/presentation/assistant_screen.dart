@@ -248,6 +248,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
             if (_bargeHits >= 4) {
               _bargeHits = 0;
               _stopSpeaking();
+              _client?.inputMuted = false;
               _client?.sendAudio(chunk);
             }
           } else {
@@ -303,7 +304,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
         });
       case LiveState.closed:
         // Nothing to tell him: come back into the same conversation quietly.
-        _onAudioFinished();
+        // If a reply is still playing out of the buffer the microphone stays
+        // muted until it finishes, or the reconnect would hand the speaker's
+        // own tail to the new session.
+        if (!_speaking) _onAudioFinished();
         _scheduleReconnect();
       case LiveState.failed:
         setState(() {
@@ -338,6 +342,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
     if (!_audioStarted) {
       _audioStarted = true;
       _muted = true;
+      // The client refuses microphone frames while this is set, so no path in
+      // this screen can leak the speaker back into the session.
+      _client?.inputMuted = true;
       // The first half second of the reply is the speaker's own echo: it sets
       // the floor that his voice has to clear to take the turn.
       _echoPeak = 0;
@@ -350,7 +357,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _keepAlive?.cancel();
       _keepAlive = Timer.periodic(const Duration(milliseconds: 500), (_) {
         if (!_speaking) return;
-        _client?.sendAudio(Uint8List(1600));
+        _client?.sendKeepAlive();
       });
       _muteSafety?.cancel();
       // Backstop: never leave the microphone muted, whatever the player does.
@@ -404,6 +411,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _stall?.cancel();
     _stall = null;
     _tailGuardUntil = DateTime.now().add(const Duration(milliseconds: 500));
+    _client?.inputMuted = false;
     _muteSafety?.cancel();
     _muteSafety = null;
     _audioStarted = false;
@@ -425,10 +433,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
       await _tts.awaitSpeakCompletion(true);
       _tts.setCompletionHandler(() {
         _muted = false;
+        _client?.inputMuted = false;
         if (mounted) setState(() => _speaking = false);
       });
       _tts.setErrorHandler((_) {
         _muted = false;
+        _client?.inputMuted = false;
         if (mounted) setState(() => _speaking = false);
       });
       _ttsReady = true;
@@ -441,11 +451,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
     if (!_ttsReady || text.isEmpty) return;
     try {
       _muted = true;
+      _client?.inputMuted = true;
       if (mounted) setState(() => _speaking = true);
       await _tts.stop();
       await _tts.speak(text);
     } catch (_) {
       _muted = false;
+      _client?.inputMuted = false;
       if (mounted) setState(() => _speaking = false);
     }
   }
@@ -758,7 +770,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
     return '${_audioFormat ?? 'pcm'} · chunks ${stats['chunks']} · '
         'gaps>40ms ${stats['gapsOver40']} (max ${stats['maxGapMs']}ms) · '
         'underruns ${stats['underruns']} · drops ${stats['drops']} · '
-        'buf ${stats['bufferMs']}ms · lead ${stats['leadMs'] ?? '?'}ms';
+        'buf ${stats['bufferMs']}ms · lead ${stats['leadMs'] ?? '?'}ms · '
+        'fwd ${_client?.framesSent ?? 0} / muted ${_client?.framesMuted ?? 0}';
   }
 
   Widget _errorBar(BuildContext context) {
