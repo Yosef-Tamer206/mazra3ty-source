@@ -83,7 +83,7 @@ class VoiceEngine(
     // fixed number: the echo canceller makes his voice quieter than the echo
     // was, so a fixed bar would never be cleared.
     @Volatile private var noiseFloor = 0.0
-    @Volatile private var lastLevel = 0.0
+    @Volatile private var bargeLevel = 0.0
     @Volatile private var lastThr = 0.0
     @Volatile private var calibrating = false
     private var calibrateFrom = 0L
@@ -108,7 +108,7 @@ class VoiceEngine(
         "tailMs" to tailMs,
         "devRate" to deviceRate,
         "mode" to audioMode(),
-        "lvl" to (lastLevel * 100).toInt(),
+        "lvl" to (bargeLevel * 100).toInt(),
         "thr" to (lastThr * 100).toInt(),
         "speaking" to speaking.get(),
         "holding" to holding.get()
@@ -296,7 +296,7 @@ class VoiceEngine(
                 // The gate holds this frame either way; the detector runs on
                 // the same buffer, before anything is dropped, so it can never
                 // be starved of the frame that would have taken the turn.
-                lastLevel = level
+                bargeLevel = level
                 if (calibrating) {
                     if (noiseFloor == 0.0 || level < noiseFloor) noiseFloor = level
                     lastThr = max(noiseFloor * 2.5, noiseFloor + 0.02)
