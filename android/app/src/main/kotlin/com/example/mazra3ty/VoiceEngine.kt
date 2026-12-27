@@ -51,6 +51,8 @@ class VoiceEngine(
     private var feedThread: Thread? = null
     private val ring = Ring(1 shl 19)
 
+    private val turnGen = AtomicInteger(0)
+
     private var micRate = 16000
     private var modelRate = 24000
     private var deviceRate = 48000
@@ -366,6 +368,7 @@ class VoiceEngine(
         ring.clear()
         endRequested.set(false)
         endRequestedAt = 0L
+        turnGen.incrementAndGet()
         try {
             track?.pause()
             track?.flush()
@@ -392,16 +395,35 @@ class VoiceEngine(
         var written = 0L
         var started = false
         var playing = false
+        var baseHead = 0L
+        var myGen = turnGen.get()
         while (running.get()) {
+            // A reply that was cut starts over: its frames and its head belong
+            // to the turn that ended, not to the next one.
+            if (turnGen.get() != myGen) {
+                myGen = turnGen.get()
+                written = 0
+                started = false
+            }
             val available = ring.available()
             // Wait for the reserve before the first sample, so a jittery socket
-            // does not open with a hole. After that the ring is the reserve.
+            // does not open with a hole. A reply shorter than the reserve must
+            // still be heard, so the end of the turn starts it as well.
             if (!started) {
-                if (available < deviceRate * 2 * leadMs / 1000) {
+                if (available == 0) {
+                    Thread.sleep(5)
+                    continue
+                }
+                if (available < deviceRate * 2 * leadMs / 1000 && !endRequested.get()) {
                     Thread.sleep(5)
                     continue
                 }
                 started = true
+                baseHead = try {
+                    out.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                } catch (_: Throwable) {
+                    0L
+                }
             }
             val room = try {
                 out.availableForWrite()
@@ -439,7 +461,7 @@ class VoiceEngine(
                     } catch (_: Throwable) {
                         frames
                     }
-                    if (head + 1 >= frames) {
+                    if (head - baseHead + 1 >= frames) {
                         drained = true
                         break
                     }
@@ -452,6 +474,7 @@ class VoiceEngine(
                 endRequested.set(false)
                 started = false
                 written = 0
+                playing = false
             }
             Thread.sleep(2)
         }
