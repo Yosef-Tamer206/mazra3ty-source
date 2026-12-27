@@ -81,6 +81,8 @@ class GeminiLiveClient {
   LiveSocket? _socket;
   StreamSubscription<dynamic>? _sub;
   String _turnText = '';
+  int _turnAudioBytes = 0;
+  bool _turnHadToolCall = false;
   String? _resumeHandle;
   bool _disposed = false;
   bool _ready = false;
@@ -96,7 +98,8 @@ class GeminiLiveClient {
     final setup = <String, dynamic>{
       'model': model,
       'generationConfig': {
-        'responseModalities': ['TEXT'],
+        // gemini-4-live is a native-audio model: it only answers in AUDIO.
+        'responseModalities': ['AUDIO'],
       },
       'systemInstruction': {
         'parts': [
@@ -109,6 +112,9 @@ class GeminiLiveClient {
     };
     if (minimal) return {'setup': setup};
     setup['inputAudioTranscription'] = <String, dynamic>{};
+    // The spoken answer also comes back as text, so the app can show that it
+    // heard something even when a reply arrives with no audio at all.
+    setup['outputAudioTranscription'] = <String, dynamic>{};
     setup['contextWindowCompression'] = {
       'slidingWindow': <String, dynamic>{},
     };
@@ -246,14 +252,26 @@ class GeminiLiveClient {
             if (inline is! Map) continue;
             final data = inline['data'];
             if (data is String && data.isNotEmpty) {
-              onAudio(base64Decode(data));
+              final bytes = base64Decode(data);
+              _turnAudioBytes += bytes.length;
+              onAudio(bytes);
             }
           }
         }
       }
-      if (serverContent['turnComplete'] == true && _turnText.trim().isNotEmpty) {
-        onReply(_turnText.trim());
+      if (serverContent['turnComplete'] == true) {
+        final spoken = _turnText.trim();
+        final hadAudio = _turnAudioBytes > 0;
+        final hadTool = _turnHadToolCall;
         _turnText = '';
+        _turnAudioBytes = 0;
+        _turnHadToolCall = false;
+        // A turn that ran a tool often ends silent; that is not a failure.
+        if (hadAudio || spoken.isNotEmpty) {
+          onReply(spoken);
+        } else if (!hadTool) {
+          onReply('');
+        }
       }
       final heard = serverContent['inputTranscription'];
       if (heard is Map) {
@@ -263,7 +281,7 @@ class GeminiLiveClient {
       final reply = serverContent['outputTranscription'];
       if (reply is Map) {
         final t = reply['text'];
-        if (t is String && t.trim().isNotEmpty) onReply(t.trim());
+        if (t is String && t.isNotEmpty) _turnText += t;
       }
       return;
     }
@@ -291,6 +309,7 @@ class GeminiLiveClient {
   Future<void> _runTools(Map toolCall) async {
     final calls = toolCall['functionCalls'];
     if (calls is! List || calls.isEmpty) return;
+    _turnHadToolCall = true;
     final responses = <Map<String, dynamic>>[];
     for (final call in calls) {
       if (call is! Map) continue;
