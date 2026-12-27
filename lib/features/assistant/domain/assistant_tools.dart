@@ -50,41 +50,33 @@ class AssistantTools {
  {
  'name': 'add_weight',
  'description':
- 'Opens the trader account screen with the weight (and crates if he '
- 'said them) already filled, so he only taps save.',
+ 'Adds a weight row to a trader account and saves it. Use it whenever he '
+ 'says to add crates and kilos. price_per_kg and cage_weight are optional: '
+ 'if he did not say them, the app uses his own last entry for that trader.',
  'parameters': {
  'type': 'object',
  'properties': {
  'trader': {'type': 'string'},
- 'weight_kg': {'type': 'number'},
  'cages': {'type': 'number'},
+ 'weight_kg': {'type': 'number'},
+ 'price_per_kg': {'type': 'number'},
+ 'cage_weight': {'type': 'number'},
  },
- 'required': ['trader', 'weight_kg'],
+ 'required': ['trader', 'cages', 'weight_kg'],
  },
  },
  {
- 'name': 'add_collection',
+ 'name': 'create_trader',
  'description':
- 'Opens the collection form for one trader with the amount filled.',
- 'parameters': {
- 'type': 'object',
- 'properties': {
- 'trader': {'type': 'string'},
- 'amount': {'type': 'number'},
- },
- 'required': ['trader', 'amount'],
- },
- },
- {
- 'name': 'add_trader',
- 'description': 'Opens the new-trader form with the name and plate filled.',
+ 'Creates a new trader with his name and vehicle number and saves him. '
+ 'Use it when he tells you a new trader\'s name and number.',
  'parameters': {
  'type': 'object',
  'properties': {
  'name': {'type': 'string'},
  'plate': {'type': 'string'},
  },
- 'required': ['name'],
+ 'required': ['name', 'plate'],
  },
  },
  {
@@ -107,10 +99,10 @@ class AssistantTools {
 قواعدك:
 1. أي رقم عن المزرعة (باقي تاجر، أوزان، أقفاص، تحصيل) لازم ييجي من أداة. متخترعش رقم أبدًا.
 2. لو الأداة رجعت إنها مش لاقية التاجر، قول له كده واسأله اسمه إيه، ومتخمنش.
-3. لو طلب يضيف وزن أو تحصيل أو تاجر، استخدم الأداة اللي بتفتح الشاشة ومعبية، وقول له إنه محتاج يدوس حفظ.
-4. الحذف وتغيير مبلغ متسجل: قول له إن ده محتاج تأكيد منه، ومتنفذش حاجة.
-5. ردودك قصيرة: جملة أو جملتين، من غير تعداد ولا كلام زيادة.
-6. متتكلمش عن نفسك كأنك نموذج؛ إنت مساعد التطبيق.
-7. اللغة: كل كلامك عربي مصري، والنص اللي بتسمعه بيتكتب عربي مصري كمان. لو الصوت مش واضح، اكتب أقرب كلمة عربية سمعتها، ومتكتبش جملة بأي لغة تانية أبدًا.
+3. الأداة اللي بتضيف وزن أو تاجر بتحفظ لوحدها. متقولش له «دوس حفظ»، ولو رجعت `message` قوله زي ما هو.
+4. لو الأداة رجعت `status` مش `ok`، قول له سبب الفشل بجملة واحدة واسأله عن الناقص بس.
+5. الحذف وتغيير مبلغ متسجل: قول له إن ده محتاج تأكيد منه، ومتنفذش حاجة.
+6. ردودك قصيرة: جملة أو جملتين، من غير تعداد ولا كلام زيادة.
+7. متتكلمش عن نفسك كأنك نموذج؛ إنت مساعد التطبيق.
 ''';
 }
