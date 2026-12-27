@@ -53,6 +53,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
   Timer? _reconnect;
   Timer? _keepAlive;
   Timer? _stall;
+  Timer? _micRestart;
   String? _key;
   String _caption = '';
   String? _error;
@@ -67,7 +68,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
   int _reconnects = 0;
   int _bargeHits = 0;
   int _micSeen = 0;
+  // Frames kept from the model while it was talking, and frames kept after it
+  // finished while the speaker was still sounding. Counted apart, because a
+  // single "held" number would claim both.
   int _micHeld = 0;
+  int _micHeldTail = 0;
   int _micSent = 0;
   // Frames that went upstream while a reply was playing. This must stay 0
   // unless he cuts in, and it is the number that proves the mute.
@@ -75,7 +80,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
   // The microphone count at the moment the last reply finished playing. If a
   // new reply starts with the count unchanged, nothing he said reached the
   // model since, so the reply cannot be an answer to him.
-  int _micSentAtDrain = 0;
+  int _framesSentAtDrain = 0;
   // Replies already played in this session, so a spontaneous first greeting
   // is never mistaken for the model talking to itself.
   int _answered = 0;
@@ -106,6 +111,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _muteSafety?.cancel();
     _keepAlive?.cancel();
     _stall?.cancel();
+    _micRestart?.cancel();
     _levelTimer?.cancel();
     _micSub?.cancel();
     _recorder?.dispose();
@@ -288,18 +294,17 @@ class _AssistantScreenState extends State<AssistantScreen> {
         // let that tail reach the model either.
         final guard = _tailGuardUntil;
         if (guard != null && DateTime.now().isBefore(guard)) {
-          _micHeld++;
+          _micHeldTail++;
           return;
         }
         _bargeHits = 0;
         if (_muted) {
-          _micHeld++;
+          _micHeldTail++;
           return;
         }
-        if (_speaking) _micSentWhileSpeaking++;
         _micSent++;
         _client?.sendAudio(chunk);
-      });
+      }, onError: (_) => _micDied(), onDone: _micDied);
       _levelTimer ??= Timer.periodic(const Duration(milliseconds: 120), (_) {
         final next = _micLevel.value * 0.65;
         _micLevel.value = next < 0.01 ? 0 : next;
@@ -308,6 +313,25 @@ class _AssistantScreenState extends State<AssistantScreen> {
       if (!mounted) return;
       setState(() => _error = 'مش قادر أفتح المايك.');
     }
+  }
+
+  /// The phone can take the microphone away at any moment: a call arrives,
+  /// another app grabs it, the OS reclaims it. Losing his words is not an
+  /// option, so the stream is reopened and the card says why for a moment.
+  void _micDied() {
+    if (_leaving || !mounted) return;
+    _micSub?.cancel();
+    _micSub = null;
+    setState(() => _caption = 'المايك وقف، برجعه…');
+    _micRestart?.cancel();
+    _micRestart = Timer(const Duration(milliseconds: 700), () async {
+      if (_leaving || !mounted) return;
+      await _startMic();
+      if (!mounted) return;
+      setState(() {
+        _caption = _speaking ? 'بتتكلم…' : (_micSub == null ? '' : 'بتسمعك…');
+      });
+    });
   }
 
   double _rms(Uint8List pcm) {
@@ -387,8 +411,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
   bool _isSelfTurn() {
     if (_answered == 0) return false;
     if (_toolRan) return false;
-    return _micSent == _micSentAtDrain;
+    // Frames the socket actually carried, not frames we meant to send: a
+    // dropped connection would otherwise look like new speech.
+    return _framesSentNow == _framesSentAtDrain;
   }
+
+  /// What the socket really carried this session, counted in the client where
+  /// a frame is only counted once it is on the wire.
+  int get _framesSentNow => _client?.framesSent ?? 0;
 
   void _onAudio(Uint8List chunk) {
     if (!_audioStarted) {
@@ -399,6 +429,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         // text never goes back into the session.
         _selfTurns++;
         _client?.suppressTurn = true;
+        _heardIndex = null;
         return;
       }
       _answered++;
@@ -424,10 +455,6 @@ class _AssistantScreenState extends State<AssistantScreen> {
         if (!_speaking) return;
         _client?.sendKeepAlive();
       });
-      _muteSafety?.cancel();
-      // Backstop: never leave the microphone muted, whatever the player does.
-      // It stops the speaker first, so the release is a real end, not a guess.
-      _muteSafety = Timer(const Duration(seconds: 45), _stopSpeaking);
       if (mounted) {
         setState(() {
           _speaking = true;
@@ -437,6 +464,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
       }
     }
     _player.write(chunk);
+    // Backstop that follows the audio: it only fires when the player has been
+    // silent for 45 s, so a long reply is never cut for being long, and a stuck
+    // player still cannot leave the microphone shut.
+    _muteSafety?.cancel();
+    _muteSafety = Timer(const Duration(seconds: 45), _stopSpeaking);
     _stall?.cancel();
     _stall = Timer(const Duration(seconds: 2), () {
       // Once the turn is complete no more audio is coming: the phone is only
@@ -474,7 +506,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
   void _onAudioFinished([Map<String, dynamic>? stats]) {
     // Anything else that claims the reply is over while the model has not
     // finished its turn keeps the microphone shut and waits for the real end.
-    if (_speaking && !_turnComplete) return;
+    // A player that reports a failure (no stats) is not going to deliver that
+    // end, so the reply is closed here rather than leaving him unheard.
+    if (_speaking && !_turnComplete) {
+      if (stats == null) {
+        _stopSpeaking();
+      }
+      return;
+    }
     if (stats != null && mounted) {
       setState(() => _audioStats = stats);
     }
@@ -486,7 +525,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _stall?.cancel();
     _stall = null;
     _tailGuardUntil = DateTime.now().add(const Duration(milliseconds: 500));
-    _micSentAtDrain = _micSent;
+    _framesSentAtDrain = _framesSentNow;
     _client?.inputMuted = false;
     _muteSafety?.cancel();
     _muteSafety = null;
@@ -855,15 +894,18 @@ class _AssistantScreenState extends State<AssistantScreen> {
   String? _diagnostics() {
     final stats = _audioStats;
     if (stats == null) return null;
+    // Each number here is counted where the thing it names happens: the
+    // microphone frames at the read, the held ones at the gate that held them,
+    // and the sent ones inside the client, on the wire.
     final micSeen = _micSeen;
-    final micHeld = _micHeld;
-    final micSent = _micSent;
+    final micSent = _framesSentNow;
+    final micMuted = _client?.framesMuted ?? 0;
     return '${_audioFormat ?? 'pcm'} · chunks ${stats['chunks']} · '
         'gaps>40ms ${stats['gapsOver40']} (max ${stats['maxGapMs']}ms) · '
         'underruns ${stats['underruns']} · drops ${stats['drops']} · '
         'buf ${stats['bufferMs']}ms · lead ${stats['leadMs'] ?? '?'}ms · '
-        'mic $micSeen / held $micHeld / up $micSent / '
-        'up-while-reply $_micSentWhileSpeaking / '
+        'mic $micSeen / held $_micHeld / tail $_micHeldTail / up $micSent / '
+        'muted $micMuted / upw $_micSentWhileSpeaking / '
         'drain ${stats['tailMs'] ?? 0}ms · '
         'dev ${stats['devRate'] ?? '?'}Hz · mode ${stats['mode'] ?? '?'} · '
         'self $_selfTurns · net ${_client?.lookupFailures ?? 0}'
@@ -964,6 +1006,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _muteSafety?.cancel();
     _keepAlive?.cancel();
     _stall?.cancel();
+    _micRestart?.cancel();
     _levelTimer?.cancel();
     _levelTimer = null;
     _muted = false;
