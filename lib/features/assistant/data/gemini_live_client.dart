@@ -56,6 +56,7 @@ class GeminiLiveClient {
     required this.onTool,
     required this.onState,
     this.onInterrupted,
+    this.onAudioFormat,
     this.model = 'models/gemini-4-live',
     this.socketFactory,
   });
@@ -77,6 +78,10 @@ class GeminiLiveClient {
 
   /// He started talking over the reply: the speaker has to stop at once.
   final void Function()? onInterrupted;
+
+  /// The mime type of the audio coming back, so the app can prove which rate
+  /// it is playing instead of assuming.
+  final void Function(String mimeType)? onAudioFormat;
 
   /// How the socket is opened. The app uses the real one; the tests hand in a
   /// fake so the protocol can be checked without a key.
@@ -262,6 +267,8 @@ class GeminiLiveClient {
             if (spoken is String && spoken.isNotEmpty) _turnText += spoken;
             final inline = part['inlineData'];
             if (inline is! Map) continue;
+            final mime = inline['mimeType'];
+            if (mime is String && mime.isNotEmpty) onAudioFormat?.call(mime);
             final data = inline['data'];
             if (data is String && data.isNotEmpty) {
               final bytes = base64Decode(data);
