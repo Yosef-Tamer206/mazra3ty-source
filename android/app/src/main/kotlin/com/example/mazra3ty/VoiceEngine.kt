@@ -96,6 +96,10 @@ class VoiceEngine(
     @Volatile private var endRequestedAt = 0L
     private var bargeHits = 0
     private var lastLevel = 0L
+    @Volatile private var recErr: String = ""
+    @Volatile private var firstFrameAt = 0L
+    @Volatile private var readErrors = 0
+    @Volatile private var startedAt = 0L
 
     val isSpeaking: Boolean get() = speaking.get()
 
@@ -117,7 +121,24 @@ class VoiceEngine(
         "lvl" to (bargeLevel * 100).toInt(),
         "thr" to (lastThr * 100).toInt(),
         "speaking" to speaking.get(),
-        "holding" to holding.get()
+        "holding" to holding.get(),
+        // Why the capture side is or is not delivering frames, so a single
+        // screenshot can say it without guessing.
+        "rec" to try {
+            if (record?.state == AudioRecord.STATE_INITIALIZED) 1 else 0
+        } catch (_: Throwable) {
+            -1
+        },
+        "recording" to try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                record?.recordingState == AudioRecord.RECORDSTATE_RECORDING
+            ) 1 else 0
+        } catch (_: Throwable) {
+            -1
+        },
+        "recErr" to recErr,
+        "first" to firstFrameAt,
+        "readErr" to readErrors
     )
 
     private fun underruns(): Long {
@@ -163,6 +184,10 @@ class VoiceEngine(
         tailMs = 0
         reserveMs = 400
         ring.clear()
+        recErr = ""
+        firstFrameAt = 0L
+        readErrors = 0
+        startedAt = SystemClock.elapsedRealtime()
         val micOk = openMic()
         val outOk = openTrack()
         if (!micOk || !outOk) {
@@ -216,7 +241,8 @@ class VoiceEngine(
             record = created
             captureThread = Thread { captureLoop(created) }.also { it.start() }
             true
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            recErr = (e.javaClass.simpleName + ": " + (e.message ?: "")).take(40)
             false
         }
     }
@@ -294,11 +320,15 @@ class VoiceEngine(
                 -1
             }
             if (read <= 0) {
+                readErrors++
                 Thread.sleep(5)
                 continue
             }
             if (read < buf.size) continue
             val frame = buf.copyOf(read)
+            if (firstFrameAt == 0L) {
+                firstFrameAt = SystemClock.elapsedRealtime() - startedAt
+            }
             micFrames.incrementAndGet()
             val level = rms(frame)
             val now = SystemClock.elapsedRealtime()
