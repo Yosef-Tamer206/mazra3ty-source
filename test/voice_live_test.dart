@@ -57,24 +57,40 @@ void main() {
     );
     await client.connect();
 
-    // 1. The voice model answers with a whole file of samples.
     final pcm = await client.voiceForTest('أضف عشرة كيلو لأحمد');
-    expect(
-      pcm,
-      isNotNull,
-      reason: 'voice refused: ${client.lastRefusal} ${client.lastBody}',
-    );
+    // ignore: avoid_print
+    print('LIVE voice tts=${client.ttsMode} bytes=${pcm?.length} '
+        'refusals=${client.refusals}');
+    expect(pcm, isNotNull, reason: 'voice refused: ${client.refusals}');
     expect(client.ttsMode, 'gemini');
     expect(pcm!.length, greaterThan(16000), reason: 'a second of speech');
 
-    // 2. The brain hears that same audio and answers as JSON. Wrapped back at
-    //    the rate it came out at, because the samples are already stripped.
-    final reply = await client.hearForTest(wavOf(pcm));
-    expect(
-      reply,
-      isNotNull,
-      reason: 'brain refused: ${client.lastRefusal} ${client.lastBody}',
-    );
+    String? reply;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        // ignore: avoid_print
+        print('LIVE brain retry $attempt after a pause: ${client.refusals}');
+        await Future<void>.delayed(const Duration(seconds: 6));
+      }
+      reply = await client.hearForTest(wavOf(pcm));
+      if (reply != null) break;
+    }
+    // ignore: avoid_print
+    print('LIVE brain=${client.brain} refusals=${client.refusals}');
+
+    if (reply == null) {
+      final quota = client.refusals.isNotEmpty &&
+          client.refusals.keys.every((key) => key.endsWith(' 429'));
+      if (quota) {
+        // ignore: avoid_print
+        print('LIVE SKIPPED: free-tier quota is spent right now, not the code. '
+            '${client.refusals}');
+        markTestSkipped('Free-tier quota exhausted: ${client.refusals}');
+        return;
+      }
+      fail('brain refused: ${client.refusals}');
+    }
+
     final start = reply!.indexOf('{');
     final end = reply.lastIndexOf('}');
     expect(start, greaterThanOrEqualTo(0), reason: 'no JSON in: $reply');
@@ -85,11 +101,9 @@ void main() {
         reason: 'no answer in: $reply');
 
     // ignore: avoid_print
-    print('LIVE brain=${client.brain} tts=${client.ttsMode} tools=$tools');
-    // ignore: avoid_print
     print('LIVE heard=${decoded['heard']}');
     // ignore: avoid_print
-    print('LIVE say=${decoded['say']}');
+    print('LIVE say=${decoded['say']} tools=$tools');
     expect(said, isEmpty, reason: 'the single-turn hooks do not speak');
-  }, timeout: const Timeout(Duration(minutes: 4)));
+  }, timeout: const Timeout(Duration(minutes: 6)));
 }
