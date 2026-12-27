@@ -402,6 +402,10 @@ class _AssistantScreenState extends State<AssistantScreen>
     _reconnect = Timer(Duration(milliseconds: wait), () async {
       if (_leaving || !mounted) return;
       await _refreshContext();
+      // Every attempt is watched, not only the first: a retry that hangs must
+      // fail out loud too.
+      _sessionReady = false;
+      _armConnectWatch();
       await _client?.connect();
     });
   }
@@ -1087,7 +1091,8 @@ class _AssistantScreenState extends State<AssistantScreen>
         'barge ${stats['barge']} / drain ${stats['tailMs']}ms · '
         'dev ${stats['devRate']}Hz · mode ${stats['mode']} · '
         'lvl ${stats['lvl']}/${stats['thr']} · '
-        'self $_selfTurns · tool ${_lastTool ?? '-'} · '
+        'live ${_sessionReady ? 'up' : 'down'} · self $_selfTurns · '
+        'tool ${_lastTool ?? '-'} · '
         'net ${_client?.lookupFailures ?? 0}'
         '/${_client?.netDrops ?? 0} · recon $_reconnects';
   }
