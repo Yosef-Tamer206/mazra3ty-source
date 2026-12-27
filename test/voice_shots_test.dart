@@ -186,7 +186,7 @@ void main() {
     expect(config['model'], 'models/gemini-4-live');
     expect(
       (config['generationConfig'] as Map)['responseModalities'],
-      ['TEXT'],
+      ['AUDIO'],
     );
     expect((config['tools'] as List).length, 1);
     expect(config.containsKey('contextWindowCompression'), isTrue);
