@@ -1,21 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../domain/assistant_tools.dart';
 
 enum LiveState { idle, connecting, ready, closed, failed }
 
-/// The little bit of a socket the client needs. The app opens a real
-/// WebSocket; the tests hand in a fake one and check the frames.
+/// The little bit of a socket the client used to need. Nothing opens a socket
+/// any more; the types stay so the protocol tests still compile.
 abstract class LiveSocket {
   Stream<dynamic> get stream;
   void send(String text);
   Future<void> close();
-
-  /// Why the server hung up, when it said so.
   int? get closeCode;
   String? get closeReason;
 }
@@ -43,10 +43,13 @@ class WebSocketLiveSocket implements LiveSocket {
   String? get closeReason => _channel.closeReason;
 }
 
-/// One Gemini Live session over the plain WebSocket route
-/// (BidiGenerateContent). Audio goes up as 16 kHz PCM and comes back as
-/// 24 kHz PCM; the model's tool calls come back here and are answered by the
-/// app, never by the model itself.
+/// The conversation, without a live stream.
+///
+/// The microphone belongs to the native engine. This class waits for the end
+/// of what he said, uploads that one piece of audio with a plain request, and
+/// gets the answer back as text. The voice is made afterwards, as one complete
+/// file, and only then handed to the engine to play. Nothing is streamed down,
+/// so a thin line can make the answer late but it cannot make it stutter.
 class GeminiLiveClient {
   GeminiLiveClient({
     required this.apiKey,
@@ -57,13 +60,31 @@ class GeminiLiveClient {
     required this.onState,
     this.onInterrupted,
     this.onAudioFormat,
-    this.model = 'models/gemini-4-live',
+    this.model = 'gemini-helium',
     this.socketFactory,
   });
 
-  static const String _endpoint =
-      'wss://generativelanguage.googleapis.com/ws/'
-      'google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+  static const String _host =
+      'https://generativelanguage.googleapis.com/v1beta';
+
+  /// Fast, multimodal and able to hear the uploaded audio directly.
+  static const List<String> _brains = ['gemini-helium', 'gemini-4-neon'];
+
+  /// The voice models, best first. Both answer a plain request with one whole
+  /// file instead of a stream.
+  static const List<String> _voices = [
+    'gemini-3.8-flash-tts',
+    'gemini-3.8-flash-lite-tts',
+  ];
+
+  /// Warm and clear, and it speaks Arabic.
+  static const String _voiceName = 'Kore';
+
+  /// 20 ms frames, at least 240 ms of speech before it counts as a sentence,
+  /// and 640 ms of quiet to close it.
+  static const int _frameMs = 20;
+  static const int _minSpeechMs = 240;
+  static const int _closeAfterMs = 640;
 
   final String apiKey;
   final String model;
@@ -76,421 +97,546 @@ class GeminiLiveClient {
   ) onTool;
   final void Function(LiveState state, String? note) onState;
 
-  /// He started talking over the reply: the speaker has to stop at once.
+  /// Kept for the screen: with nothing streaming, the reply is stopped by the
+  /// engine's own barge-in, never by the server.
   final void Function()? onInterrupted;
 
-  /// The mime type of the audio coming back, so the app can prove which rate
-  /// it is playing instead of assuming.
+  /// The mime type of the audio that came back, so the line can prove what is
+  /// being played instead of assuming it.
   final void Function(String mimeType)? onAudioFormat;
 
-  /// How the socket is opened. The app uses the real one; the tests hand in a
-  /// fake so the protocol can be checked without a key.
   final LiveSocket Function(Uri uri)? socketFactory;
 
-  /// While this is true nothing from the microphone is put on the socket, no
-  /// matter who calls sendAudio. The screen sets it for the whole time the
-  /// reply plays, so the model cannot hear itself even if a caller forgets.
+  /// While this is true nothing from the microphone is kept, no matter who
+  /// calls sendAudio.
   bool inputMuted = false;
 
-  /// Frames that actually went up, and frames the mute swallowed: the numbers
-  /// that tell us whether it ever hears itself.
+  /// Frames kept for an answer, and frames thrown away while the microphone
+  /// was shut or an answer was already on its way.
   int framesSent = 0;
   int framesMuted = 0;
 
-  /// Where he is right now: which farm, which role, which farms he belongs to.
-  /// It rides on the system instruction of every connect, so the assistant
-  /// knows the farm without asking a tool.
+  /// Where he is right now, appended to the instruction on every request.
   String extraContext = '';
 
-  /// Network trouble, counted so one screenshot says whether his line is
-  /// dropping: lookups that failed, and sockets that died under us.
   int lookupFailures = 0;
   int netDrops = 0;
 
-  LiveSocket? _socket;
-  StreamSubscription<dynamic>? _sub;
-  String _turnText = '';
-  int _turnAudioBytes = 0;
-  bool _turnHadToolCall = false;
-  bool _turnInterrupted = false;
-  /// Set by the screen when a turn cannot be an answer to anything the user
-  /// said. The reply is dropped where it arrives: it is never played, never
-  /// transcribed into the card, and its text is never fed back in.
+  /// Set by the screen when a turn cannot be an answer to anything he said.
   bool suppressTurn = false;
-  String? _resumeHandle;
+
+  // Everything below is shown on the phone's own line.
+  String ttsMode = '-';
+  String brain = '-';
+  int lastTurnMs = 0;
+  int ttsMs = 0;
+  int lastSay = 0;
+  int lastAudioBytes = 0;
+  int turns = 0;
+  int lastRefusal = 0;
+  int ttsRate = 0;
+
+  final BytesBuilder _utter = BytesBuilder(copy: true);
+  final List<Map<String, dynamic>> _history = <Map<String, dynamic>>[];
+  int _speechMs = 0;
+  int _quietMs = 0;
+  double _floor = 0;
+  bool _busy = false;
   bool _disposed = false;
   bool _ready = false;
-  bool _minimal = false;
-  bool _failed = false;
+  int _gen = 0;
+  int _status = 0;
 
-  bool get isOpen => _socket != null && !_disposed;
+  bool get isOpen => _ready && !_disposed;
 
-  /// The setup frame. The first attempt asks for everything the session can
-  /// use; [minimal] is the retry that sends only what a session cannot open
-  /// without, for the case where one optional field is what the server refuses.
-  Map<String, dynamic> _setupFrame({required bool minimal}) {
-    final setup = <String, dynamic>{
-      'model': model,
-      'generationConfig': {
-        // gemini-4-live is a native-audio model: it only answers in AUDIO.
-        'responseModalities': ['AUDIO'],
-      },
-      'systemInstruction': {
-        'parts': [
-          {
-            'text': extraContext.isEmpty
-                ? AssistantTools.systemInstruction
-                : '${AssistantTools.systemInstruction}\n\n$extraContext',
-          },
-        ],
-      },
-      'tools': [
-        {'functionDeclarations': AssistantTools.declarations},
-      ],
-    };
-    if (minimal) return {'setup': setup};
-    // The transcription is the card he reads as his own words, so the
-    // language is pinned instead of left to automatic detection: with no hint
-    // the recogniser guessed Spanish on his Arabic.
-    setup['inputAudioTranscription'] = {
-      'languageCodes': ['ar-EG', 'ar'],
-      'customVocabulary': [
-        'مزرعتي',
-        'تحصيل',
-        'أقفاص',
-        'كيلو',
-        'تاجر',
-        'وزن',
-      ],
-    };
-    setup['outputAudioTranscription'] = {
-      'languageCodes': ['ar-EG', 'ar'],
-    };
-    setup['contextWindowCompression'] = {
-      'slidingWindow': <String, dynamic>{},
-    };
-    setup['sessionResumption'] = _resumeHandle == null
-        ? <String, dynamic>{}
-        : {'handle': _resumeHandle};
-    return {'setup': setup};
+  /// The reply format: he hears one field, he reads the other.
+  static const String _replyFormat = '''
+طريقة الرد:
+إنت مش بتتكلم على طول. اللي بيتقال له بصوت هو حقل say بس.
+كل رد ليك يكون JSON صحيح لوحده، من غير أي كلام قبله أو بعده، بالشكل ده:
+{"heard": "كلامه زي ما سمعته", "say": "الرد اللي هيتقال له بصوت"}
+- heard: اللي هو قاله بالحرف، عربي مصري. لو مفيش كلام مفهوم سيبه فاضي.
+- say: ردك المختصر اللي هيتقرأ عليه بصوت عالي. جملة أو جملتين، عربي مصري بسيط، من غير رموز ولا إيموجي.
+- لو محتاج أداة: نادي الأداة الأول، وبعد ما ترجع النتيجة ابعت الـJSON.''';
+
+  String _instruction() {
+    final buffer = StringBuffer(AssistantTools.systemInstruction)
+      ..writeln()
+      ..writeln(_replyFormat);
+    if (extraContext.isNotEmpty) {
+      buffer
+        ..writeln()
+        ..writeln(extraContext);
+    }
+    return buffer.toString();
   }
 
+  /// There is nothing to open: the microphone and the speaker belong to the
+  /// engine, and the first request is the first thing that needs the network.
   Future<void> connect({bool minimal = false}) async {
-    await close();
     _disposed = false;
     _ready = false;
     framesSent = 0;
     framesMuted = 0;
-    _minimal = minimal;
-    _failed = false;
-    // A turn dropped on one socket must never silence the first answer on the
-    // next one.
-    suppressTurn = false;
+    _speechMs = 0;
+    _quietMs = 0;
+    _floor = 0;
+    _utter.clear();
     onState(LiveState.connecting, null);
-    try {
-      final key = apiKey.trim();
-      final uri = Uri.parse(
-        '$_endpoint?key=${Uri.encodeQueryComponent(key)}',
-      );
-      final socket = socketFactory != null
-          ? socketFactory!(uri)
-          : WebSocketLiveSocket(WebSocketChannel.connect(uri));
-      _socket = socket;
-      _sub = socket.stream.listen(
-        _onFrame,
-        onError: (Object error) {
-          final text = error.toString();
-          if (text.contains('401') || text.contains('403')) {
-            // The baked-in key is dead or was restricted away.
-            _fail('مفتاح المساعد وقف شغال. هينزل تحديث بمفتاح جديد، '
-                'أو الصق مفتاحك من الإعدادات.');
-          } else if (text.contains('429')) {
-            _fail('حد الاستخدام المجاني خلص دلوقتي. جرب بعد شوية.');
-          } else if (_networkNote(error) != null) {
-            // His line, not the assistant: say so plainly and let the session
-            // come back by itself.
-            _fail(_networkNote(error)!, technical: false);
-          } else {
-            final short = text.length > 180 ? text.substring(0, 180) : text;
-            _fail('الاتصال فشل: $short');
-          }
-        },
-        onDone: () {
-          if (_disposed || _failed) return;
-          final code = socket.closeCode;
-          final reason = socket.closeReason;
-          // A socket that closes before the setup completes means the server
-          // refused the session: try once more with the bare minimum.
-          if (!_ready && !_minimal) {
-            connect(minimal: true);
-            return;
-          }
-          onState(
-            LiveState.closed,
-            'الجلسة قفلت'
-            '${code == null ? '' : ' (كود $code)'}'
-            '${reason == null || reason.isEmpty ? '' : ': $reason'}',
-          );
-        },
-      );
-
-      socket.send(jsonEncode(_setupFrame(minimal: minimal)));
-    } catch (error) {
-      final network = _networkNote(error);
-      if (network != null) {
-        _fail(network, technical: false);
-      } else {
-        _fail('مش قادر أفتح الجلسة');
-      }
-    }
+    _ready = true;
+    onState(LiveState.ready, null);
   }
 
-  /// A carrier DNS failure or a dropped socket is not worth showing him as a
-  /// stack trace: it is the line, and the session retries on its own.
-  String? _networkNote(Object error) {
-    final text = error.toString();
-    if (text.contains('TimeoutException') || text.contains('Timeout')) {
-      netDrops++;
-      return 'النت فصل، بحاول تاني…';
-    }
-    if (text.contains('Failed host lookup')) {
-      lookupFailures++;
-      return 'النت فصل، بحاول تاني…';
-    }
-    if (text.contains('SocketException') ||
-        text.contains('WebSocketChannelException') ||
-        text.contains('Connection')) {
-      netDrops++;
-      return 'النت فصل، بحاول تاني…';
-    }
-    return null;
-  }
-
+  /// A frame from the microphone, 16 kHz mono 16-bit, 20 ms long.
   void sendAudio(Uint8List pcm16k) {
-    final socket = _socket;
-    if (socket == null || _disposed) return;
-    if (inputMuted) {
+    if (_disposed) return;
+    if (inputMuted || _busy) {
       framesMuted++;
       return;
     }
     framesSent++;
-    socket.send(jsonEncode({
-      'realtimeInput': {
-        'audio': {
-          'data': base64Encode(pcm16k),
-          'mimeType': 'audio/pcm;rate=16000',
-        },
-      },
-    }));
-  }
-
-  /// Digital silence, sent even while the microphone is muted: it keeps the
-  /// mobile network's flow alive so a carrier cannot throttle the downstream
-  /// while the reply plays, and the model still hears nothing.
-  void sendKeepAlive() {
-    final socket = _socket;
-    if (socket == null || _disposed) return;
-    socket.send(jsonEncode({
-      'realtimeInput': {
-        'audio': {
-          'data': base64Encode(Uint8List(640)),
-          'mimeType': 'audio/pcm;rate=16000',
-        },
-      },
-    }));
-  }
-
-  void endAudio() {
-    final socket = _socket;
-    if (socket == null || _disposed) return;
-    socket.send(jsonEncode({
-      'realtimeInput': {'audioStreamEnd': true},
-    }));
-  }
-
-  void _onFrame(dynamic frame) {
-    if (_disposed) return;
-    final String text;
-    if (frame is String) {
-      text = frame;
-    } else if (frame is List<int>) {
-      text = utf8.decode(frame);
+    _utter.add(pcm16k);
+    final level = _rms(pcm16k);
+    // The floor follows the quiet of the room quickly and the noise of it
+    // slowly, so his voice stands out on a farm and not only in a quiet room.
+    if (_floor == 0 || level < _floor) {
+      _floor = level;
     } else {
-      return;
+      _floor = _floor + (level - _floor) * 0.02;
     }
-    Map<String, dynamic> message;
+    final threshold = math.max(_floor * 2.5, _floor + 0.02);
+    final talking = level > threshold && level > 0.02;
+    if (talking) {
+      _speechMs += _frameMs;
+      _quietMs = 0;
+    } else if (_speechMs > 0) {
+      _quietMs += _frameMs;
+    }
+    if (_speechMs >= _minSpeechMs && _quietMs >= _closeAfterMs) {
+      _flush();
+    } else if (_utter.length > 16000 * 2 * 30) {
+      // Half a minute without a pause is not a question any more.
+      _flush();
+    }
+  }
+
+  void _flush() {
+    final bytes = _utter.takeBytes();
+    final speech = _speechMs;
+    _speechMs = 0;
+    _quietMs = 0;
+    if (speech < _minSpeechMs || bytes.isEmpty) return;
+    unawaited(_turn(Uint8List.fromList(bytes)));
+  }
+
+  /// Nothing is streamed up any more, so nothing keeps the line warm.
+  void sendKeepAlive() {}
+
+  void endAudio() {}
+
+  Future<void> _turn(Uint8List audio) async {
+    _busy = true;
+    final gen = ++_gen;
+    final watch = Stopwatch()..start();
     try {
-      final decoded = jsonDecode(text);
-      if (decoded is! Map<String, dynamic>) return;
-      message = decoded;
-    } catch (_) {
-      return;
-    }
-    _handle(message);
-  }
-
-  void _handle(Map<String, dynamic> message) {
-    if (message.containsKey('setupComplete')) {
-      _ready = true;
-      onState(LiveState.ready, null);
-      return;
-    }
-
-    final error = message['error'];
-    if (error is Map) {
-      final code = error['code']?.toString() ?? '';
-      final status = error['status']?.toString() ?? '';
-      final detail = error['message']?.toString() ?? '';
-      _fail('جوجل رفضت الجلسة ($code $status): $detail');
-      return;
-    }
-
-    final serverContent = message['serverContent'];
-    if (serverContent is Map) {
-      if (serverContent['interrupted'] == true) {
-        // Barge-in: the reply is cancelled, so stop the speaker now.
-        _turnText = '';
-        _turnAudioBytes = 0;
-        _turnInterrupted = true;
-        onInterrupted?.call();
-      }
-      final modelTurn = serverContent['modelTurn'];
-      if (modelTurn is Map) {
-        final parts = modelTurn['parts'];
-        if (parts is List) {
-          for (final part in parts) {
-            if (part is! Map) continue;
-            if (suppressTurn) continue;
-            final spoken = part['text'];
-            if (spoken is String && spoken.isNotEmpty) _turnText += spoken;
-            final inline = part['inlineData'];
-            if (inline is! Map) continue;
-            final mime = inline['mimeType'];
-            if (mime is String && mime.isNotEmpty) onAudioFormat?.call(mime);
-            final data = inline['data'];
-            if (data is String && data.isNotEmpty) {
-              final bytes = base64Decode(data);
-              _turnAudioBytes += bytes.length;
-              onAudio(bytes);
-            }
-          }
-        }
-      }
-      if (serverContent['turnComplete'] == true) {
-        final suppressed = suppressTurn;
-        final spoken = _turnText.trim();
-        final hadAudio = _turnAudioBytes > 0;
-        final hadTool = _turnHadToolCall;
-        final interrupted = _turnInterrupted;
+      final raw = await _ask(audio);
+      if (_disposed || gen != _gen) return;
+      if (suppressTurn) {
         suppressTurn = false;
-        _turnText = '';
-        _turnAudioBytes = 0;
-        _turnHadToolCall = false;
-        _turnInterrupted = false;
-        if (suppressed || interrupted) {
-          // Nothing to play and nothing to say: the screen already knows.
-        } else if (hadAudio || spoken.isNotEmpty) {
-          // A turn that ran a tool often ends silent; that is not a failure.
-          onReply(spoken);
-        } else if (!hadTool) {
-          onReply('');
+        return;
+      }
+      if (raw == null) {
+        // A refusal is not his line: name it so it shows on the line instead
+        // of being guessed at.
+        onState(
+          LiveState.failed,
+          lastRefusal == 0
+              ? 'النت فصل، جرب تاني.'
+              : 'جوجل رفضت الطلب ($lastRefusal). جرب تاني.',
+        );
+        return;
+      }
+      final parsed = _parse(raw);
+      final heard = parsed.$1;
+      final say = parsed.$2;
+      if (heard.isNotEmpty) onHeard(heard);
+      if (say.isEmpty) {
+        onReply('');
+        return;
+      }
+      lastSay = say.length;
+      turns++;
+      final pcm = await _say(say);
+      if (_disposed || gen != _gen) return;
+      lastTurnMs = watch.elapsedMilliseconds;
+      if (pcm != null && pcm.isNotEmpty) {
+        lastAudioBytes = pcm.length;
+        onAudio(pcm);
+      }
+      onReply(say);
+      if (heard.isNotEmpty) {
+        _history.add({
+          'role': 'user',
+          'parts': [
+            {'text': heard},
+          ],
+        });
+        _history.add({
+          'role': 'model',
+          'parts': [
+            {'text': say},
+          ],
+        });
+        if (_history.length > 16) {
+          _history.removeRange(0, _history.length - 16);
         }
       }
-      final heard = serverContent['inputTranscription'];
-      if (heard is Map) {
-        final t = heard['text'];
-        if (t is String && t.trim().isNotEmpty) onHeard(t.trim());
-      }
-      final reply = serverContent['outputTranscription'];
-      if (reply is Map) {
-        final t = reply['text'];
-        if (t is String && t.isNotEmpty) _turnText += t;
-      }
-      return;
-    }
-
-    final toolCall = message['toolCall'];
-    if (toolCall is Map) {
-      _runTools(toolCall);
-      return;
-    }
-
-    final resumption = message['sessionResumptionUpdate'];
-    if (resumption is Map) {
-      final handle = resumption['newHandle'];
-      if (handle is String && handle.isNotEmpty) _resumeHandle = handle;
-      return;
-    }
-
-    if (message.containsKey('goAway')) {
-      // The server is about to drop the socket; the app reconnects with the
-      // resumption handle so the same conversation carries on.
-      onState(LiveState.closed, 'goAway');
+    } catch (_) {
+      netDrops++;
+      if (!_disposed) onState(LiveState.failed, 'النت فصل، جرب تاني.');
+    } finally {
+      if (gen == _gen) _busy = false;
+      watch.stop();
     }
   }
 
-  Future<void> _runTools(Map toolCall) async {
-    final calls = toolCall['functionCalls'];
-    if (calls is! List || calls.isEmpty) return;
-    _turnHadToolCall = true;
-    final responses = <Map<String, dynamic>>[];
-    for (final call in calls) {
-      if (call is! Map) continue;
-      final id = call['id']?.toString() ?? '';
-      final name = call['name']?.toString() ?? '';
-      final rawArgs = call['args'];
-      final args = rawArgs is Map
-          ? Map<String, dynamic>.from(rawArgs)
-          : <String, dynamic>{};
-      Map<String, dynamic> result;
+  /// The audio of what he said goes up whole, and the answer comes back as
+  /// text. A tool call is answered here, then the same request runs again.
+  Future<String?> _ask(Uint8List audio) async {
+    final contents = <Map<String, dynamic>>[..._history];
+    contents.add({
+      'role': 'user',
+      'parts': [
+        {
+          'inlineData': {
+            'mimeType': 'audio/l16;rate=16000',
+            'data': base64Encode(audio),
+          },
+        },
+      ],
+    });
+    for (var round = 0; round < 3; round++) {
+      final parts = await _brain(contents);
+      if (parts == null) return null;
+      final calls = <Map<String, dynamic>>[];
+      final texts = <String>[];
+      for (final part in parts) {
+        final call = part['functionCall'];
+        if (call is Map) {
+          calls.add(Map<String, dynamic>.from(call));
+          continue;
+        }
+        final text = part['text'];
+        if (text is String && text.isNotEmpty) texts.add(text);
+      }
+      if (calls.isEmpty) return texts.join();
+      final responses = <Map<String, dynamic>>[];
+      for (final call in calls) {
+        final name = call['name']?.toString() ?? '';
+        final rawArgs = call['args'];
+        final args = rawArgs is Map
+            ? Map<String, dynamic>.from(rawArgs)
+            : <String, dynamic>{};
+        Map<String, dynamic> result;
+        try {
+          result = await onTool(name, args);
+        } catch (error) {
+          result = {
+            'status': 'error',
+            'retryable': false,
+            'message': 'الأداة وقعت: $error',
+          };
+        }
+        responses.add({
+          'functionResponse': {'name': name, 'response': result},
+        });
+      }
+      contents.add({'role': 'model', 'parts': parts});
+      contents.add({'role': 'user', 'parts': responses});
+    }
+    return null;
+  }
+
+  Future<List<Map<String, dynamic>>?> _brain(
+    List<Map<String, dynamic>> contents,
+  ) async {
+    for (final candidate in _brains) {
+      final body = <String, dynamic>{
+        'systemInstruction': {
+          'parts': [
+            {'text': _instruction()},
+          ],
+        },
+        'contents': contents,
+        'tools': [
+          {'functionDeclarations': AssistantTools.declarations},
+        ],
+        'generationConfig': {'temperature': 0.4},
+      };
+      final res = await _post('models/$candidate:generateContent', body);
+      if (res == null) {
+        // A model this key cannot reach, or one that will not take audio, is
+        // worth one more try with another.
+        if (_status == 404 || _status == 400) continue;
+        return null;
+      }
+      brain = candidate;
+      final candidates = res['candidates'];
+      if (candidates is! List || candidates.isEmpty) {
+        return <Map<String, dynamic>>[];
+      }
+      final first = candidates.first;
+      if (first is! Map) return <Map<String, dynamic>>[];
+      final content = first['content'];
+      if (content is! Map) return <Map<String, dynamic>>[];
+      final parts = content['parts'];
+      if (parts is! List) return <Map<String, dynamic>>[];
+      return [
+        for (final part in parts)
+          if (part is Map) Map<String, dynamic>.from(part),
+      ];
+    }
+    return null;
+  }
+
+  /// The voice of the reply: one request, one whole file, no stream. Null
+  /// means the voice model refused, and the phone's own voice takes over.
+  Future<Uint8List?> _say(String text) async {
+    final watch = Stopwatch()..start();
+    for (final model in _voices) {
+      final body = <String, dynamic>{
+        'contents': [
+          {
+            'role': 'user',
+            'parts': [
+              {'text': text},
+            ],
+          },
+        ],
+        'generationConfig': {
+          'responseModalities': ['AUDIO'],
+          'speechConfig': {
+            'voiceConfig': {
+              'prebuiltVoiceConfig': {'voiceName': _voiceName},
+            },
+          },
+        },
+      };
+      final res = await _post('models/$model:generateContent', body);
+      if (res != null) {
+        final pcm = _pcm(_inlineAudio(res));
+        if (pcm != null && pcm.isNotEmpty) {
+          ttsMode = 'gemini';
+          ttsMs = watch.elapsedMilliseconds;
+          return pcm;
+        }
+      }
+      if (_status == 404) continue;
+      // The other documented shape for the same models.
+      final body2 = <String, dynamic>{
+        'model': model,
+        'input': [
+          {
+            'type': 'user_input',
+            'content': [
+              {'type': 'text', 'text': text},
+            ],
+          },
+        ],
+        'response_format': {'type': 'audio'},
+        'generation_config': {
+          'speech_config': [
+            {'voice': _voiceName},
+          ],
+        },
+      };
+      final res2 = await _post('interactions', body2);
+      if (res2 != null) {
+        final pcm = _pcm(_stepAudio(res2));
+        if (pcm != null && pcm.isNotEmpty) {
+          ttsMode = 'gemini';
+          ttsMs = watch.elapsedMilliseconds;
+          return pcm;
+        }
+      }
+      if (_status == 404) continue;
+    }
+    ttsMode = 'dev';
+    ttsMs = watch.elapsedMilliseconds;
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> _post(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final key = apiKey.trim();
+    if (key.isEmpty) return null;
+    final uri = Uri.parse('$_host/$path');
+    try {
+      final res = await http
+          .post(
+            uri,
+            headers: {
+              'content-type': 'application/json',
+              'x-goog-api-key': key,
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 30));
+      _status = res.statusCode;
+      if (res.statusCode != 200) {
+        lastRefusal = res.statusCode;
+        return null;
+      }
+      final decoded = jsonDecode(res.body);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } on TimeoutException {
+      _status = 0;
+      netDrops++;
+      return null;
+    } catch (error) {
+      _status = 0;
+      final text = error.toString();
+      if (text.contains('Failed host lookup') || text.contains('lookup')) {
+        lookupFailures++;
+      } else {
+        netDrops++;
+      }
+      return null;
+    }
+  }
+
+  String? _inlineAudio(Map<String, dynamic> res) {
+    final candidates = res['candidates'];
+    if (candidates is! List || candidates.isEmpty) return null;
+    final first = candidates.first;
+    if (first is! Map) return null;
+    final content = first['content'];
+    if (content is! Map) return null;
+    final parts = content['parts'];
+    if (parts is! List) return null;
+    for (final part in parts) {
+      if (part is! Map) continue;
+      final inline = part['inlineData'];
+      if (inline is! Map) continue;
+      final data = inline['data'];
+      if (data is String && data.isNotEmpty) {
+        final mime = inline['mimeType'];
+        if (mime is String && mime.isNotEmpty) onAudioFormat?.call(mime);
+        return data;
+      }
+    }
+    return null;
+  }
+
+  String? _stepAudio(Map<String, dynamic> res) {
+    final steps = res['steps'];
+    if (steps is! List) return null;
+    for (final step in steps) {
+      if (step is! Map) continue;
+      final content = step['content'];
+      if (content is! List) continue;
+      for (final item in content) {
+        if (item is! Map) continue;
+        final data = item['data'];
+        if (data is String && data.isNotEmpty) {
+          final mime = item['mime_type'] ?? item['mimeType'];
+          if (mime is String && mime.isNotEmpty) onAudioFormat?.call(mime);
+          return data;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Base64 to the bare 24 kHz samples: a WAV header is removed, a raw buffer
+  /// is used as it is.
+  Uint8List? _pcm(String? data) {
+    if (data == null || data.isEmpty) return null;
+    Uint8List bytes;
+    try {
+      bytes = base64Decode(data);
+    } catch (_) {
+      return null;
+    }
+    if (bytes.length < 4 ||
+        bytes[0] != 0x52 ||
+        bytes[1] != 0x49 ||
+        bytes[2] != 0x46 ||
+        bytes[3] != 0x46) {
+      return bytes;
+    }
+    if (bytes.length >= 28) {
+      ttsRate = bytes[24] | (bytes[25] << 8) | (bytes[26] << 16) | (bytes[27] << 24);
+    }
+    var i = 12;
+    while (i + 8 <= bytes.length) {
+      final id = String.fromCharCodes(bytes.sublist(i, i + 4));
+      final size =
+          bytes[i + 4] | (bytes[i + 5] << 8) | (bytes[i + 6] << 16) | (bytes[i + 7] << 24);
+      if (id == 'data') {
+        final start = i + 8;
+        if (size <= 0 || start >= bytes.length) {
+          return Uint8List.sublistView(bytes, math.min(start, bytes.length));
+        }
+        final end = math.min(bytes.length, start + size);
+        return Uint8List.sublistView(bytes, start, end);
+      }
+      if (size <= 0) break;
+      i += 8 + size + (size.isOdd ? 1 : 0);
+    }
+    return bytes.length > 44 ? Uint8List.sublistView(bytes, 44) : null;
+  }
+
+  /// One JSON object, with or without a code fence around it.
+  (String, String) _parse(String raw) {
+    var text = raw.trim();
+    if (text.startsWith('```')) {
+      final line = text.indexOf('\n');
+      if (line >= 0) text = text.substring(line + 1).trim();
+      if (text.endsWith('```')) {
+        text = text.substring(0, text.length - 3).trim();
+      }
+    }
+    final start = text.indexOf('{');
+    final end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) {
       try {
-        result = await onTool(name, args);
-      } catch (error) {
-        result = {
-          'status': 'error',
-          'retryable': false,
-          'message': 'الأداة وقعت: $error',
-        };
+        final decoded = jsonDecode(text.substring(start, end + 1));
+        if (decoded is Map) {
+          final heard = decoded['heard']?.toString().trim() ?? '';
+          final say = decoded['say']?.toString().trim() ?? '';
+          if (say.isNotEmpty) return (heard, say);
+          if (heard.isNotEmpty) return (heard, text);
+        }
+      } catch (_) {
+        // A reply that is not JSON is still an answer: say it as it came.
       }
-      responses.add({
-        'id': id,
-        'name': name,
-        'response': result,
-      });
     }
-    if (responses.isEmpty || _disposed) return;
-    _socket?.send(jsonEncode({
-      'toolResponse': {'functionResponses': responses},
-    }));
+    return ('', text);
   }
 
-  void _fail(String note, {bool technical = true}) {
-    if (_disposed) return;
-    if (!_ready && !_minimal) {
-      // Try the bare setup once before telling him it failed.
-      connect(minimal: true);
-      return;
+  double _rms(Uint8List pcm) {
+    if (pcm.length < 4) return 0;
+    var sum = 0.0;
+    var i = 0;
+    while (i + 1 < pcm.length) {
+      final sample = (pcm[i] | (pcm[i + 1] << 8)).toSigned(16).toDouble();
+      sum += sample * sample;
+      i += 2;
     }
-    _failed = true;
-    if (!technical) {
-      onState(LiveState.failed, note);
-      return;
-    }
-    final attempt = _minimal ? 'المحاولة البسيطة' : 'المحاولة الأولى';
-    onState(LiveState.failed, '$note — $attempt');
+    final value = math.sqrt(sum / (pcm.length / 2)) / 32768.0;
+    return value > 1.0 ? 1.0 : value;
   }
 
   Future<void> close() async {
     _disposed = true;
-    final sub = _sub;
-    _sub = null;
-    await sub?.cancel();
-    final socket = _socket;
-    _socket = null;
-    try {
-      await socket?.close();
-    } catch (_) {
-      // A socket that is already gone is not an error worth showing him.
-    }
+    _ready = false;
+    _gen++;
+    _busy = false;
+    _utter.clear();
+    _speechMs = 0;
+    _quietMs = 0;
   }
 }
