@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/routes/app_routes.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/id_generator.dart';
+import '../../../domain/entities/farm_entity.dart';
 import '../../../domain/entities/trader_entity.dart';
 import '../../../domain/entities/trader_transaction_entity.dart';
 import '../../traders/cubit/traders_cubit.dart';
@@ -214,6 +215,7 @@ class _AssistantScreenState extends State<AssistantScreen>
     if (key == null || _leaving) return;
     await _prepareVoice();
     _ensureClient(key);
+    await _refreshContext();
     await _startVoice();
     if (_leaving) return;
     _sessionReady = false;
@@ -255,6 +257,38 @@ class _AssistantScreenState extends State<AssistantScreen>
 
   /// The engine owns the microphone and the speaker. This screen only opens
   /// it and listens to what it decides to send.
+  /// Which farm he is in, his role, and the farms he belongs to. It goes on the
+  /// session's instruction, so «أنا في أنهي مزرعة» is answered from the context
+  /// rather than from a tool call.
+  Future<void> _refreshContext() async {
+    final client = _client;
+    if (client == null || !mounted) return;
+    try {
+      final cubit = context.read<TradersCubit>();
+      final active = await cubit.farmRepository.getActiveFarm();
+      final all = await cubit.farmRepository.getAllFarms();
+      final names = <String>[];
+      for (final farm in all) {
+        if (farm is FarmEntity && farm.farmName.trim().isNotEmpty) {
+          names.add(farm.farmName);
+        }
+      }
+      final buffer = StringBuffer()
+        ..writeln('السياق الحالي (استخدمه في ردودك، ومتسألوش عنه):');
+      if (active != null) {
+        buffer.writeln('- المزرعة المفتوحة: ${active.farmName}');
+        buffer.writeln('- دوره فيها: ${active.myRole}');
+      }
+      if (names.isNotEmpty) {
+        buffer.writeln('- المزارع اللي هو عضو فيها: ${names.join('، ')}');
+      }
+      buffer.writeln('- الشاشة الحالية: مساعد مزرعتي بالصوت');
+      client.extraContext = buffer.toString();
+    } catch (_) {
+      // A context that cannot be read is not worth an error card.
+    }
+  }
+
   Future<void> _startVoice() async {
     if (_voiceSub != null) return;
     final started = await _voice.start(micRate: 16000, modelRate: 24000);
@@ -367,6 +401,7 @@ class _AssistantScreenState extends State<AssistantScreen>
     final wait = math.min(5000, 500 * _reconnects);
     _reconnect = Timer(Duration(milliseconds: wait), () async {
       if (_leaving || !mounted) return;
+      await _refreshContext();
       await _client?.connect();
     });
   }
@@ -596,6 +631,74 @@ class _AssistantScreenState extends State<AssistantScreen>
                 'remaining': _remainingOf(trader, transactions),
               },
           ],
+        };
+
+      case 'farms':
+        final active = await cubit.farmRepository.getActiveFarm();
+        final all = await cubit.farmRepository.getAllFarms();
+        return {
+          'status': 'ok',
+          'retryable': false,
+          'active': active?.farmName ?? '',
+          'role': active?.myRole ?? '',
+          'farms': [
+            for (final farm in all)
+              if (farm is FarmEntity)
+                {
+                  'name': farm.farmName,
+                  'role': farm.myRole,
+                  'active': farm.id == active?.id,
+                },
+          ],
+        };
+
+      case 'farm_stats':
+        final wanted = args['farm']?.toString().trim() ?? '';
+        FarmEntity? farm;
+        if (wanted.isEmpty) {
+          farm = await cubit.farmRepository.getActiveFarm();
+        } else {
+          farm = await cubit.farmRepository.findFarmByName(wanted);
+        }
+        if (farm == null) {
+          final all = await cubit.farmRepository.getAllFarms();
+          return {
+            'status': 'not_found',
+            'retryable': false,
+            'message': 'مفيش مزرعة بالاسم ده عنده',
+            'farms': [
+              for (final other in all)
+                if (other is FarmEntity) other.farmName,
+            ],
+          };
+        }
+        final farmTraders = await cubit.traderRepository.getTraders(farm.id);
+        final farmTx =
+            await cubit.traderRepository.getAllTransactions(farm.id);
+        var cages = 0;
+        var weight = 0.0;
+        var net = 0.0;
+        var total = 0.0;
+        var received = 0.0;
+        for (final tx in farmTx) {
+          cages += tx.totalCages;
+          weight += tx.totalWeight;
+          net += tx.netWeight;
+          total += tx.totalAmount;
+          received += tx.receivedAmount;
+        }
+        return {
+          'status': 'ok',
+          'retryable': false,
+          'farm': farm.farmName,
+          'role': farm.myRole,
+          'traders': farmTraders.length,
+          'cages': cages,
+          'weight_kg': weight,
+          'net_weight_kg': net,
+          'total': total,
+          'received': received,
+          'remaining': total - received,
         };
 
       case 'farm_summary':
@@ -983,6 +1086,7 @@ class _AssistantScreenState extends State<AssistantScreen>
         'mic ${stats['mic']} / held ${stats['held']} / up ${stats['sent']} / '
         'barge ${stats['barge']} / drain ${stats['tailMs']}ms · '
         'dev ${stats['devRate']}Hz · mode ${stats['mode']} · '
+        'lvl ${stats['lvl']}/${stats['thr']} · '
         'self $_selfTurns · tool ${_lastTool ?? '-'} · '
         'net ${_client?.lookupFailures ?? 0}'
         '/${_client?.netDrops ?? 0} · recon $_reconnects';
