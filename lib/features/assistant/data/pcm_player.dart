@@ -8,8 +8,9 @@ import 'package:flutter/services.dart';
 class PcmPlayer {
   static const MethodChannel _channel = MethodChannel('mazra3ty/audio');
 
-  /// Fires when everything queued has played and the track is released.
-  void Function()? onFinished;
+  /// Fires when everything queued has played and the track is released, with
+  /// the numbers from the phone: gaps, drops and underruns.
+  void Function(Map<String, dynamic>? stats)? onFinished;
 
   bool _open = false;
 
@@ -20,7 +21,8 @@ class PcmPlayer {
       _channel.setMethodCallHandler((call) async {
         if (call.method == 'finished') {
           _open = false;
-          onFinished?.call();
+          final raw = call.arguments;
+          onFinished?.call(raw is Map ? Map<String, dynamic>.from(raw) : null);
         }
         return null;
       });
@@ -37,21 +39,21 @@ class PcmPlayer {
       await _channel.invokeMethod<void>('write', {'data': pcm});
     } catch (_) {
       _open = false;
-      onFinished?.call();
+      onFinished?.call(null);
     }
   }
 
   /// Everything queued plays to the end, then [onFinished] fires.
   Future<void> end() async {
     if (!_open) {
-      onFinished?.call();
+      onFinished?.call(null);
       return;
     }
     try {
       await _channel.invokeMethod<void>('end');
     } catch (_) {
       _open = false;
-      onFinished?.call();
+      onFinished?.call(null);
     }
   }
 
