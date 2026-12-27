@@ -152,12 +152,12 @@ jobs:
           fi
           mkdir -p site
           VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
-          python3 - "$VERSION" "$(date -u '+%Y-%m-%d')" <<'PY'
+          python3 - "$VERSION" "$(date -u '+%Y-%m-%d')" "${{ steps.gofile.outputs.APK_LINK }}" <<'PY'
           import json, sys
-          version, day = sys.argv[1], sys.argv[2]
+          version, day, apk = sys.argv[1], sys.argv[2], sys.argv[3]
           with open('site/version.json', 'w', encoding='utf-8') as f:
-              json.dump({'version': version, 'date': day}, f, ensure_ascii=False)
-          print('version.json:', version, day)
+              json.dump({'version': version, 'date': day, 'apk': apk}, f, ensure_ascii=False)
+          print('version.json:', version, day, apk)
           PY
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-sa.json"
           npm install --global firebase-tools > /dev/null 2>&1
