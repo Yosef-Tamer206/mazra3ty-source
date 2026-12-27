@@ -68,7 +68,11 @@ class GeminiLiveClient {
       'https://generativelanguage.googleapis.com/v1beta';
 
   /// Fast, multimodal and able to hear the uploaded audio directly.
-  static const List<String> _brains = ['gemini-helium', 'gemini-4-neon'];
+  static const List<String> _brains = [
+    'gemini-helium',
+    'gemini-4-neon',
+    'gemini-3.6-flash',
+  ];
 
   /// The voice models, best first. Both answer a plain request with one whole
   /// file instead of a stream.
@@ -135,12 +139,20 @@ class GeminiLiveClient {
   int turns = 0;
   int lastRefusal = 0;
   int ttsRate = 0;
+  int framesSeen = 0;
+  int utts = 0;
+  int lastThr = 0;
+  int lastPeak = 0;
+  String lastNote = '-';
+  String lastBody = '';
 
   final BytesBuilder _utter = BytesBuilder(copy: true);
   final List<Map<String, dynamic>> _history = <Map<String, dynamic>>[];
   int _speechMs = 0;
   int _quietMs = 0;
   double _floor = 0;
+  double _peak = 0;
+  double _bufferPeak = 0;
   bool _busy = false;
   bool _disposed = false;
   bool _ready = false;
@@ -195,17 +207,24 @@ class GeminiLiveClient {
       return;
     }
     framesSent++;
+    framesSeen++;
     _utter.add(pcm16k);
     final level = _rms(pcm16k);
-    // The floor follows the quiet of the room quickly and the noise of it
-    // slowly, so his voice stands out on a farm and not only in a quiet room.
+    // The floor follows the quiet of the room at once and its noise slowly,
+    // so his voice stands out on a farm and not only in a quiet room. The
+    // threshold also follows the loudest thing heard this session, because a
+    // quiet phone never reaches a fixed number that was picked for a loud one.
     if (_floor == 0 || level < _floor) {
       _floor = level;
     } else {
       _floor = _floor + (level - _floor) * 0.02;
     }
-    final threshold = math.max(_floor * 2.5, _floor + 0.02);
-    final talking = level > threshold && level > 0.02;
+    _peak = math.max(level, _peak * 0.998);
+    _bufferPeak = math.max(_bufferPeak, level);
+    final threshold = math.max(_floor * 2.5, _peak * 0.22);
+    lastThr = (threshold * 1000).round();
+    lastPeak = (_peak * 1000).round();
+    final talking = level > threshold && threshold > 0.0008;
     if (talking) {
       _speechMs += _frameMs;
       _quietMs = 0;
@@ -214,18 +233,31 @@ class GeminiLiveClient {
     }
     if (_speechMs >= _minSpeechMs && _quietMs >= _closeAfterMs) {
       _flush();
-    } else if (_utter.length > 16000 * 2 * 30) {
-      // Half a minute without a pause is not a question any more.
-      _flush();
+    } else if (_utter.length > 16000 * 2 * 6) {
+      // Six seconds without a pause. Anything real in there goes up even if
+      // no sentence boundary was ever found; a room full of nothing is
+      // dropped instead of being sent to the model as a question.
+      if (_bufferPeak > 0.0015) {
+        _flush();
+      } else {
+        _utter.clear();
+        _bufferPeak = 0;
+      }
     }
   }
 
   void _flush() {
     final bytes = _utter.takeBytes();
     final speech = _speechMs;
+    final loud = _bufferPeak;
     _speechMs = 0;
     _quietMs = 0;
-    if (speech < _minSpeechMs || bytes.isEmpty) return;
+    _bufferPeak = 0;
+    // A detector that never found a sentence boundary still must not swallow
+    // what he said: seconds of real sound go up anyway.
+    final stuck = bytes.length > 16000 * 2 * 4 && loud > 0.0015;
+    if ((speech < _minSpeechMs && !stuck) || bytes.isEmpty) return;
+    utts++;
     unawaited(_turn(Uint8List.fromList(bytes)));
   }
 
@@ -238,6 +270,8 @@ class GeminiLiveClient {
     _busy = true;
     final gen = ++_gen;
     final watch = Stopwatch()..start();
+    // Something is happening: the card says so instead of looking deaf.
+    onState(LiveState.connecting, null);
     try {
       final raw = await _ask(audio);
       if (_disposed || gen != _gen) return;
@@ -248,12 +282,15 @@ class GeminiLiveClient {
       if (raw == null) {
         // A refusal is not his line: name it so it shows on the line instead
         // of being guessed at.
+        lastNote = lastRefusal == 0 ? 'net' : 'ref $lastRefusal';
         onState(
           LiveState.failed,
           lastRefusal == 0
               ? 'النت فصل، جرب تاني.'
               : 'جوجل رفضت الطلب ($lastRefusal). جرب تاني.',
         );
+        // Silence is the worst answer there is: the phone says it out loud.
+        onReply('مش قادر أوصل دلوقتي. جرب تاني.');
         return;
       }
       final parsed = _parse(raw);
@@ -261,11 +298,13 @@ class GeminiLiveClient {
       final say = parsed.$2;
       if (heard.isNotEmpty) onHeard(heard);
       if (say.isEmpty) {
-        onReply('');
+        lastNote = 'empty';
+        onReply('مش سامعك، قول تاني.');
         return;
       }
       lastSay = say.length;
       turns++;
+      lastNote = 'ok';
       final pcm = await _say(say);
       if (_disposed || gen != _gen) return;
       lastTurnMs = watch.elapsedMilliseconds;
@@ -309,8 +348,10 @@ class GeminiLiveClient {
       'parts': [
         {
           'inlineData': {
-            'mimeType': 'audio/l16;rate=16000',
-            'data': base64Encode(audio),
+            // A container, not bare samples: generateContent documents
+            // audio/wav, and a header costs forty-four bytes.
+            'mimeType': 'audio/wav',
+            'data': base64Encode(_wav(audio)),
           },
         },
       ],
@@ -472,21 +513,23 @@ class GeminiLiveClient {
   ) async {
     final key = apiKey.trim();
     if (key.isEmpty) return null;
-    final uri = Uri.parse('$_host/$path');
+    // The key rides in the query, exactly like the session that used to open:
+    // that form is the one proven to work with this key.
+    final uri = Uri.parse('$_host/$path?key=${Uri.encodeQueryComponent(key)}');
     try {
       final res = await http
           .post(
             uri,
-            headers: {
-              'content-type': 'application/json',
-              'x-goog-api-key': key,
-            },
+            headers: {'content-type': 'application/json'},
             body: jsonEncode(body),
           )
-          .timeout(const Duration(seconds: 30));
+          .timeout(const Duration(seconds: 15));
       _status = res.statusCode;
       if (res.statusCode != 200) {
         lastRefusal = res.statusCode;
+        var raw = res.body.replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (raw.length > 110) raw = raw.substring(0, 110);
+        lastBody = raw;
         return null;
       }
       final decoded = jsonDecode(res.body);
@@ -615,6 +658,35 @@ class GeminiLiveClient {
       }
     }
     return ('', text);
+  }
+
+  /// The microphone's samples in a WAV container at 16 kHz, mono, 16-bit.
+  Uint8List _wav(Uint8List pcm16k) {
+    final size = pcm16k.length;
+    final header = ByteData(44);
+    void tag(int offset, String text) {
+      for (var i = 0; i < text.length; i++) {
+        header.setUint8(offset + i, text.codeUnitAt(i));
+      }
+    }
+
+    tag(0, 'RIFF');
+    header.setUint32(4, 36 + size, Endian.little);
+    tag(8, 'WAVE');
+    tag(12, 'fmt ');
+    header.setUint32(16, 16, Endian.little);
+    header.setUint16(20, 1, Endian.little);
+    header.setUint16(22, 1, Endian.little);
+    header.setUint32(24, 16000, Endian.little);
+    header.setUint32(28, 32000, Endian.little);
+    header.setUint16(32, 2, Endian.little);
+    header.setUint16(34, 16, Endian.little);
+    tag(36, 'data');
+    header.setUint32(40, size, Endian.little);
+    final out = Uint8List(44 + size);
+    out.setRange(0, 44, header.buffer.asUint8List());
+    out.setRange(44, 44 + size, pcm16k);
+    return out;
   }
 
   double _rms(Uint8List pcm) {
