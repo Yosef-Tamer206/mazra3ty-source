@@ -9,6 +9,8 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../core/routes/app_routes.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../core/utils/id_generator.dart';
 import '../../../domain/entities/trader_entity.dart';
 import '../../../domain/entities/trader_transaction_entity.dart';
 import '../../traders/cubit/traders_cubit.dart';
@@ -86,6 +88,7 @@ class _AssistantScreenState extends State<AssistantScreen>
   // microphone: that is the leak that lets it hear itself.
   bool _turnComplete = false;
   int _selfTurns = 0;
+  String? _lastTool;
   // While the reply plays the model gets nothing at all. Barge-in is decided
   // here, from the microphone, against the echo the speaker itself produces.
   DateTime? _tailGuardUntil;
@@ -539,7 +542,30 @@ class _AssistantScreenState extends State<AssistantScreen>
 
   // ----------------------------------------------------------- the tools
 
+  /// Every call the model makes, and what the app did with it, in one line on
+  /// the card: his next screenshot says exactly where an action stopped.
   Future<Map<String, dynamic>> _runTool(
+    String name,
+    Map<String, dynamic> args,
+  ) async {
+    Map<String, dynamic> result;
+    try {
+      result = await _runToolInner(name, args);
+    } catch (error) {
+      result = {
+        'status': 'error',
+        'retryable': true,
+        'message': 'الأداة وقعت: $error',
+      };
+    }
+    final shown = args.isEmpty
+        ? name
+        : '$name(${args.entries.map((e) => '${e.key}=${e.value}').join(', ')})';
+    _lastTool = '$shown → ${result['status']}';
+    return result;
+  }
+
+  Future<Map<String, dynamic>> _runToolInner(
     String name,
     Map<String, dynamic> args,
   ) async {
@@ -637,30 +663,24 @@ class _AssistantScreenState extends State<AssistantScreen>
       case 'add_weight':
         final trader = _findTrader(traders, args['trader']?.toString() ?? '');
         if (trader == null) return _notFound();
-        final kg = (args['weight_kg'] as num?)?.toDouble();
-        if (kg == null || kg <= 0) {
-          return {
-            'status': 'bad_value',
-            'retryable': false,
-            'message': 'الوزن لازم يكون رقم أكبر من صفر',
-          };
-        }
-        Navigator.pushNamed(
-          context,
-          AppRoutes.traderAccounts,
-          arguments: {
-            'trader': trader,
-            'isExistingTraderNewTransaction': true,
-            'initialWeightKg': kg,
-          },
+        final cages = (args['cages'] as num?)?.toInt() ?? 0;
+        final kg = (args['weight_kg'] as num?)?.toDouble() ?? 0;
+        if (cages <= 0) return _bad('محتاج عدد الأقفاص');
+        if (kg <= 0) return _bad('محتاج الوزن بالكيلو');
+        return _addWeight(
+          cubit,
+          trader,
+          cages,
+          kg,
+          (args['price_per_kg'] as num?)?.toDouble(),
+          (args['cage_weight'] as num?)?.toDouble(),
         );
-        return {
-          'status': 'ok',
-          'retryable': false,
-          'opened': trader.name,
-          'weight_kg': kg,
-          'note': 'الشاشة مفتوحة والوزن متكتب، محتاج يدوس حفظ',
-        };
+
+      case 'create_trader':
+        final traderName = args['name']?.toString().trim() ?? '';
+        final plate = args['plate']?.toString().trim() ?? '';
+        if (traderName.isEmpty) return _bad('محتاج اسم التاجر');
+        return _createTrader(cubit, traderName, plate);
 
       case 'add_collection':
         final trader = _findTrader(traders, args['trader']?.toString() ?? '');
@@ -743,6 +763,138 @@ class _AssistantScreenState extends State<AssistantScreen>
           'message': 'الأداة دي مش موجودة',
         };
     }
+  }
+
+  /// A weight row the app actually saves, then a quiet refresh so the screen
+  /// behind the assistant never flashes a spinner. The price and the cage
+  /// weight come from his own last entry for this trader when he does not say
+  /// them, and the message says which price was used.
+  Future<Map<String, dynamic>> _addWeight(
+    TradersCubit cubit,
+    TraderEntity trader,
+    int cages,
+    double kg,
+    double? priceArg,
+    double? cageArg,
+  ) async {
+    try {
+      final farm = await cubit.farmRepository.getActiveFarm();
+      final farmId = farm?.id ?? '';
+      if (farmId.isEmpty) return _bad('مفيش مزرعة مفعّلة');
+      final state = cubit.state;
+      final all = state is TradersLoaded ? state.allTransactions : const [];
+      final mine = all.where((tx) => tx.traderId == trader.id).toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final last = mine.isEmpty ? null : mine.first;
+      final price = priceArg ?? last?.pricePerKg ?? 0;
+      final cageWeight = cageArg ?? last?.cageWeight ?? 0;
+      final netCageWeight = cages * cageWeight;
+      final netWeight = kg - netCageWeight;
+      final total = netWeight * price;
+      final balance = AppFormatters.calculateBalanceStatus(total, 0);
+      final now = DateTime.now();
+      final transaction = TraderTransactionEntity(
+        id: newId(),
+        traderId: trader.id,
+        farmId: farmId,
+        vehicleNumber: trader.vehicleNumber,
+        entries: [
+          TraderAccountEntryEntity(cageCount: cages, weight: kg),
+        ],
+        totalCages: cages,
+        totalWeight: kg,
+        cageWeight: cageWeight,
+        netCageWeight: netCageWeight,
+        netWeight: netWeight,
+        pricePerKg: price,
+        totalAmount: balance.normTotal,
+        receivedAmount: balance.normReceived,
+        remainingAmount: balance.remainingAmount,
+        isDueToTrader: balance.isDueToTrader,
+        createdAt: now,
+        updatedAt: now,
+      );
+      await cubit.traderRepository.saveTransaction(
+        transaction,
+        farmId: farmId,
+        farmName: farm?.farmName ?? '',
+        traderName: trader.name,
+      );
+      await cubit.loadTraders(farmId, true);
+      final message = price > 0
+          ? 'اتسجل $cages قفص · $kg كيلو لـ${trader.name} بسعر $price للكيلو'
+          : 'اتسجل $cages قفص · $kg كيلو لـ${trader.name}، '
+              'بس مفيش سعر للكيلو فالمبلغ صفر';
+      _confirm('✅ $message');
+      return {
+        'status': 'ok',
+        'retryable': false,
+        'cages': cages,
+        'weight_kg': kg,
+        'price_per_kg': price,
+        'total': balance.normTotal,
+        'message': message,
+      };
+    } catch (error) {
+      return {
+        'status': 'error',
+        'retryable': true,
+        'message': 'مقدرتش أسجل الوزن: $error',
+      };
+    }
+  }
+
+  Future<Map<String, dynamic>> _createTrader(
+    TradersCubit cubit,
+    String name,
+    String plate,
+  ) async {
+    try {
+      final farm = await cubit.farmRepository.getActiveFarm();
+      final farmId = farm?.id ?? '';
+      if (farmId.isEmpty) return _bad('مفيش مزرعة مفعّلة');
+      final now = DateTime.now();
+      final trader = TraderEntity(
+        id: newId(),
+        farmId: farmId,
+        name: name,
+        vehicleNumber: plate,
+        createdAt: now,
+        updatedAt: now,
+      );
+      await cubit.traderRepository.addTrader(trader);
+      await cubit.loadTraders(farmId, true);
+      final message = plate.isEmpty
+          ? 'التاجر $name اتضاف'
+          : 'التاجر $name اتضاف برقم $plate';
+      _confirm('✅ $message');
+      return {
+        'status': 'ok',
+        'retryable': false,
+        'trader': name,
+        'plate': plate,
+        'message': message,
+      };
+    } catch (error) {
+      return {
+        'status': 'error',
+        'retryable': true,
+        'message': 'مقدرتش أضيف التاجر: $error',
+      };
+    }
+  }
+
+  /// What the app did, on the card as well as in his ear.
+  void _confirm(String text) {
+    if (!mounted) return;
+    setState(() {
+      _heardIndex = null;
+      _bubbles.add(_Bubble(false, text));
+    });
+  }
+
+  Map<String, dynamic> _bad(String message) {
+    return {'status': 'bad_value', 'retryable': false, 'message': message};
   }
 
   Map<String, dynamic> _notFound() => {
@@ -848,7 +1000,8 @@ class _AssistantScreenState extends State<AssistantScreen>
         'mic ${stats['mic']} / held ${stats['held']} / up ${stats['sent']} / '
         'barge ${stats['barge']} / drain ${stats['tailMs']}ms · '
         'dev ${stats['devRate']}Hz · mode ${stats['mode']} · '
-        'self $_selfTurns · net ${_client?.lookupFailures ?? 0}'
+        'self $_selfTurns · tool ${_lastTool ?? '-'} · '
+        'net ${_client?.lookupFailures ?? 0}'
         '/${_client?.netDrops ?? 0} · recon $_reconnects';
   }
 
