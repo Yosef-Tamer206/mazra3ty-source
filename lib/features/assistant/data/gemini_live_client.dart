@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -42,29 +41,6 @@ class WebSocketLiveSocket implements LiveSocket {
 
   @override
   String? get closeReason => _channel.closeReason;
-}
-
-/// The app's own socket, so the address the session resolved to can be handed
-/// to it directly instead of asking the carrier's DNS again.
-class IoLiveSocket implements LiveSocket {
-  IoLiveSocket(this._socket);
-
-  final WebSocket _socket;
-
-  @override
-  Stream<dynamic> get stream => _socket;
-
-  @override
-  void send(String text) => _socket.add(text);
-
-  @override
-  Future<void> close() => _socket.close();
-
-  @override
-  int? get closeCode => _socket.closeCode;
-
-  @override
-  String? get closeReason => _socket.closeReason;
 }
 
 /// One Gemini Live session over the plain WebSocket route
@@ -120,11 +96,6 @@ class GeminiLiveClient {
   /// that tell us whether it ever hears itself.
   int framesSent = 0;
   int framesMuted = 0;
-
-  /// The address this session resolved to, kept for the whole visit: a
-  /// carrier DNS blip then costs nothing, because the socket goes back to the
-  /// address it already knows.
-  InternetAddress? _address;
 
   /// Network trouble, counted so one screenshot says whether his line is
   /// dropping: lookups that failed, and sockets that died under us.
@@ -214,7 +185,7 @@ class GeminiLiveClient {
       );
       final socket = socketFactory != null
           ? socketFactory!(uri)
-          : await _openSocket(uri);
+          : WebSocketLiveSocket(WebSocketChannel.connect(uri));
       _socket = socket;
       _sub = socket.stream.listen(
         _onFrame,
@@ -265,27 +236,6 @@ class GeminiLiveClient {
     }
   }
 
-  /// Opens the socket on an address we already resolved. A lookup that fails
-  /// while we still hold an address does not stop the connection; a stale
-  /// address simply fails, and the next attempt looks the name up again.
-  Future<LiveSocket> _openSocket(Uri uri) async {
-    try {
-      final found = await InternetAddress.lookup(uri.host);
-      if (found.isNotEmpty) _address = found.first;
-    } catch (_) {
-      lookupFailures++;
-      if (_address == null) rethrow;
-    }
-    final client = HttpClient();
-    client.connectionFactory = (u, proxyHost, proxyPort) async {
-      final address = _address;
-      if (address == null) return Socket.startConnect(u.host, u.port);
-      return Socket.startConnect(address, u.port);
-    };
-    final socket = await WebSocket.connect(uri.toString(), customClient: client);
-    return IoLiveSocket(socket);
-  }
-
   /// A carrier DNS failure or a dropped socket is not worth showing him as a
   /// stack trace: it is the line, and the session retries on its own.
   String? _networkNote(Object error) {
@@ -298,9 +248,6 @@ class GeminiLiveClient {
         text.contains('WebSocketChannelException') ||
         text.contains('Connection')) {
       netDrops++;
-      // The address we pinned may belong to a network he has left; drop it so
-      // the next attempt looks the name up again.
-      _address = null;
       return 'النت فصل، بحاول تاني…';
     }
     return null;
