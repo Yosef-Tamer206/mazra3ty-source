@@ -63,8 +63,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
   Map<String, dynamic>? _audioStats;
   int _reconnects = 0;
   int _bargeHits = 0;
-  // Clearly above the echo of the speaker, well under a raised voice.
-  static const double _bargeThreshold = 0.3;
+  // While the reply plays the model gets nothing at all. Barge-in is decided
+  // here, from the microphone, against the echo the speaker itself produces.
+  double _echoPeak = 0;
+  bool _calibrating = false;
+  DateTime? _playbackAt;
+  DateTime? _tailGuardUntil;
 
   @override
   void initState() {
@@ -219,22 +223,38 @@ class _AssistantScreenState extends State<AssistantScreen> {
         final level = _rms(chunk);
         if (level > _micLevel.value) _micLevel.value = level;
         if (_speaking) {
-          // While the reply plays the model gets nothing: whatever the
-          // microphone picks up is mostly its own voice, and hearing that
-          // makes it answer itself. Only a voice clearly above the echo floor
-          // counts, and that voice stops the playback and takes the turn.
-          if (level > _bargeThreshold) {
+          // Answering its own voice is worse than missing a barge-in, so while
+          // the reply plays the model receives nothing at all. The decision to
+          // stop the reply is taken here, on the phone.
+          final startedAt = _playbackAt;
+          final elapsed = startedAt == null
+              ? 0
+              : DateTime.now().difference(startedAt).inMilliseconds;
+          if (_calibrating) {
+            if (level > _echoPeak) _echoPeak = level;
+            if (elapsed > 500) _calibrating = false;
+            return;
+          }
+          // If the echo alone is already as loud as a voice, no threshold can
+          // tell them apart: stay quiet rather than answer ourselves.
+          final reliable = _echoPeak < 0.8;
+          final floor = math.max(_echoPeak * 1.6, 0.45);
+          if (reliable && level > floor) {
             _bargeHits++;
-            if (_bargeHits >= 3) {
+            if (_bargeHits >= 4) {
               _bargeHits = 0;
               _stopSpeaking();
-              if (!_muted) _client?.sendAudio(chunk);
+              _client?.sendAudio(chunk);
             }
           } else {
             _bargeHits = 0;
           }
           return;
         }
+        // The speaker keeps sounding for a moment after the last chunk; do not
+        // let that tail reach the model either.
+        final guard = _tailGuardUntil;
+        if (guard != null && DateTime.now().isBefore(guard)) return;
         _bargeHits = 0;
         if (_muted) return;
         _client?.sendAudio(chunk);
@@ -314,6 +334,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
     if (!_audioStarted) {
       _audioStarted = true;
       _muted = true;
+      // The first half second of the reply is the speaker's own echo: it sets
+      // the floor that his voice has to clear to take the turn.
+      _echoPeak = 0;
+      _calibrating = true;
+      _playbackAt = DateTime.now();
+      _tailGuardUntil = null;
       _muteSafety?.cancel();
       // Backstop: never leave the microphone muted, whatever the player does.
       _muteSafety = Timer(const Duration(seconds: 45), _onAudioFinished);
@@ -353,6 +379,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
     if (stats != null && mounted) {
       setState(() => _audioStats = stats);
     }
+    _calibrating = false;
+    _echoPeak = 0;
+    _playbackAt = null;
+    _tailGuardUntil = DateTime.now().add(const Duration(milliseconds: 500));
     _muteSafety?.cancel();
     _muteSafety = null;
     _audioStarted = false;
