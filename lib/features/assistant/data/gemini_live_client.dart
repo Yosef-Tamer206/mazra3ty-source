@@ -55,6 +55,7 @@ class GeminiLiveClient {
     required this.onReply,
     required this.onTool,
     required this.onState,
+    this.onInterrupted,
     this.model = 'models/gemini-4-live',
     this.socketFactory,
   });
@@ -74,6 +75,9 @@ class GeminiLiveClient {
   ) onTool;
   final void Function(LiveState state, String? note) onState;
 
+  /// He started talking over the reply: the speaker has to stop at once.
+  final void Function()? onInterrupted;
+
   /// How the socket is opened. The app uses the real one; the tests hand in a
   /// fake so the protocol can be checked without a key.
   final LiveSocket Function(Uri uri)? socketFactory;
@@ -83,6 +87,7 @@ class GeminiLiveClient {
   String _turnText = '';
   int _turnAudioBytes = 0;
   bool _turnHadToolCall = false;
+  bool _turnInterrupted = false;
   String? _resumeHandle;
   bool _disposed = false;
   bool _ready = false;
@@ -240,6 +245,13 @@ class GeminiLiveClient {
 
     final serverContent = message['serverContent'];
     if (serverContent is Map) {
+      if (serverContent['interrupted'] == true) {
+        // Barge-in: the reply is cancelled, so stop the speaker now.
+        _turnText = '';
+        _turnAudioBytes = 0;
+        _turnInterrupted = true;
+        onInterrupted?.call();
+      }
       final modelTurn = serverContent['modelTurn'];
       if (modelTurn is Map) {
         final parts = modelTurn['parts'];
@@ -263,9 +275,12 @@ class GeminiLiveClient {
         final spoken = _turnText.trim();
         final hadAudio = _turnAudioBytes > 0;
         final hadTool = _turnHadToolCall;
+        final interrupted = _turnInterrupted;
         _turnText = '';
         _turnAudioBytes = 0;
         _turnHadToolCall = false;
+        _turnInterrupted = false;
+        if (interrupted) return;
         // A turn that ran a tool often ends silent; that is not a failure.
         if (hadAudio || spoken.isNotEmpty) {
           onReply(spoken);
