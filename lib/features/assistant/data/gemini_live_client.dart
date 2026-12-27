@@ -131,10 +131,23 @@ class GeminiLiveClient {
       ],
     };
     if (minimal) return {'setup': setup};
-    setup['inputAudioTranscription'] = <String, dynamic>{};
-    // The spoken answer also comes back as text, so the app can show that it
-    // heard something even when a reply arrives with no audio at all.
-    setup['outputAudioTranscription'] = <String, dynamic>{};
+    // The transcription is the card he reads as his own words, so the
+    // language is pinned instead of left to automatic detection: with no hint
+    // the recogniser guessed Spanish on his Arabic.
+    setup['inputAudioTranscription'] = {
+      'languageCodes': ['ar-EG', 'ar'],
+      'customVocabulary': [
+        'مزرعتي',
+        'تحصيل',
+        'أقفاص',
+        'كيلو',
+        'تاجر',
+        'وزن',
+      ],
+    };
+    setup['outputAudioTranscription'] = {
+      'languageCodes': ['ar-EG', 'ar'],
+    };
     setup['contextWindowCompression'] = {
       'slidingWindow': <String, dynamic>{},
     };
