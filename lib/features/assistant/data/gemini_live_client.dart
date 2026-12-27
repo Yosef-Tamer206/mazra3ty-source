@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -41,6 +42,29 @@ class WebSocketLiveSocket implements LiveSocket {
 
   @override
   String? get closeReason => _channel.closeReason;
+}
+
+/// The app's own socket, so the address the session resolved to can be handed
+/// to it instead of asking the carrier's DNS again.
+class IoLiveSocket implements LiveSocket {
+  IoLiveSocket(this._socket);
+
+  final WebSocket _socket;
+
+  @override
+  Stream<dynamic> get stream => _socket;
+
+  @override
+  void send(String text) => _socket.add(text);
+
+  @override
+  Future<void> close() => _socket.close();
+
+  @override
+  int? get closeCode => _socket.closeCode;
+
+  @override
+  String? get closeReason => _socket.closeReason;
 }
 
 /// One Gemini Live session over the plain WebSocket route
@@ -96,6 +120,9 @@ class GeminiLiveClient {
   /// that tell us whether it ever hears itself.
   int framesSent = 0;
   int framesMuted = 0;
+
+  /// The address this session resolved to, kept for the whole visit.
+  InternetAddress? _address;
 
   /// Network trouble, counted so one screenshot says whether his line is
   /// dropping: lookups that failed, and sockets that died under us.
@@ -185,7 +212,7 @@ class GeminiLiveClient {
       );
       final socket = socketFactory != null
           ? socketFactory!(uri)
-          : WebSocketLiveSocket(WebSocketChannel.connect(uri));
+          : await _openSocket(uri);
       _socket = socket;
       _sub = socket.stream.listen(
         _onFrame,
@@ -240,6 +267,11 @@ class GeminiLiveClient {
   /// stack trace: it is the line, and the session retries on its own.
   String? _networkNote(Object error) {
     final text = error.toString();
+    if (text.contains('TimeoutException') || text.contains('Timeout')) {
+      netDrops++;
+      _address = null;
+      return 'النت فصل، بحاول تاني…';
+    }
     if (text.contains('Failed host lookup')) {
       lookupFailures++;
       return 'النت فصل، بحاول تاني…';
@@ -248,9 +280,37 @@ class GeminiLiveClient {
         text.contains('WebSocketChannelException') ||
         text.contains('Connection')) {
       netDrops++;
+      // The pinned address may belong to a network he has left.
+      _address = null;
       return 'النت فصل، بحاول تاني…';
     }
     return null;
+  }
+
+  /// Opens the socket on the address this session resolved to, so a carrier
+  /// that cannot answer DNS for a moment does not cost the session. Both the
+  /// lookup and the handshake have a deadline: a connect that never returns is
+  /// what left the sheet on «ثانية…» last time.
+  Future<LiveSocket> _openSocket(Uri uri) async {
+    if (_address == null) {
+      try {
+        final found = await InternetAddress.lookup(uri.host)
+            .timeout(const Duration(seconds: 5));
+        if (found.isNotEmpty) _address = found.first;
+      } catch (_) {
+        lookupFailures++;
+        rethrow;
+      }
+    }
+    final client = HttpClient();
+    client.connectionFactory = (u, proxyHost, proxyPort) async {
+      final address = _address;
+      if (address == null) return Socket.startConnect(u.host, u.port);
+      return Socket.startConnect(address, u.port);
+    };
+    final socket = await WebSocket.connect(uri.toString(), customClient: client)
+        .timeout(const Duration(seconds: 8));
+    return IoLiveSocket(socket);
   }
 
   void sendAudio(Uint8List pcm16k) {
@@ -280,7 +340,7 @@ class GeminiLiveClient {
     socket.send(jsonEncode({
       'realtimeInput': {
         'audio': {
-          'data': base64Encode(Uint8List(1600)),
+          'data': base64Encode(Uint8List(640)),
           'mimeType': 'audio/pcm;rate=16000',
         },
       },
