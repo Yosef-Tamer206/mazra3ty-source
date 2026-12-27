@@ -150,6 +150,7 @@ class GeminiLiveClient {
   int lastPeak = 0;
   String lastNote = '-';
   String lastBody = '';
+  String lastError = '';
 
   final BytesBuilder _utter = BytesBuilder(copy: true);
   final List<Map<String, dynamic>> _history = <Map<String, dynamic>>[];
@@ -346,8 +347,10 @@ class GeminiLiveClient {
           _history.removeRange(0, _history.length - 16);
         }
       }
-    } catch (_) {
+    } catch (error) {
       netDrops++;
+      final text = error.toString();
+      lastError = text.length > 140 ? text.substring(0, 140) : text;
       if (!_disposed) onState(LiveState.failed, 'النت فصل، جرب تاني.');
     } finally {
       if (gen == _gen) _busy = false;
@@ -580,6 +583,7 @@ class GeminiLiveClient {
     } catch (error) {
       _status = 0;
       final text = error.toString();
+      lastError = text.length > 140 ? text.substring(0, 140) : text;
       if (text.contains('Failed host lookup') || text.contains('lookup')) {
         lookupFailures++;
       } else {
