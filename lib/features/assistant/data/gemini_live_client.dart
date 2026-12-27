@@ -567,14 +567,17 @@ class GeminiLiveClient {
           )
           .timeout(const Duration(seconds: 15));
       _status = res.statusCode;
+      // Decoded as UTF-8 whatever the header says: the answer is Arabic, and
+      // a body read with the wrong charset turns it into question marks.
+      final text = utf8.decode(res.bodyBytes, allowMalformed: true);
       if (res.statusCode != 200) {
         lastRefusal = res.statusCode;
-        var raw = res.body.replaceAll(RegExp(r'\s+'), ' ').trim();
+        var raw = text.replaceAll(RegExp(r'\s+'), ' ').trim();
         if (raw.length > 110) raw = raw.substring(0, 110);
         lastBody = raw;
         return null;
       }
-      final decoded = jsonDecode(res.body);
+      final decoded = jsonDecode(text);
       return decoded is Map<String, dynamic> ? decoded : null;
     } on TimeoutException {
       _status = 0;
