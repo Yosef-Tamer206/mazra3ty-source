@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -265,7 +264,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     if (!mounted || _leaving) return;
     switch (state) {
       case LiveState.connecting:
-        setState(() => _caption = 'ثانية…');
+        break;
       case LiveState.ready:
         _reconnects = 0;
         setState(() {
@@ -315,7 +314,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       if (mounted) {
         setState(() {
           _speaking = true;
-          _caption = 'بتتكلم…';
+          _caption = 'بترد…';
           _error = null;
         });
       }
@@ -666,27 +665,42 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_key == null) {
-      // The one-time key form stays on a plain surface: it is a form, not a
-      // call.
-      return Scaffold(
-        appBar: AppBar(title: const Text('مساعد مزرعتي')),
-        body: Column(
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
           children: [
+            _header(context),
             if (_error != null) _errorBar(context),
-            Expanded(child: _keyForm(context)),
+            Expanded(
+              child: _key == null ? _keyForm(context) : _conversation(context),
+            ),
+            if (_key != null) _listening(context),
           ],
         ),
-      );
-    }
-    return AssistantCallView(
-      caption: _caption,
-      level: _micLevel,
-      heard: [for (final bubble in _bubbles) bubble.text],
-      error: _error,
-      onRetry: _retry,
-      onKey: _forgetKey,
-      onHangUp: _leave,
+      ),
+    );
+  }
+
+  Widget _header(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 8, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'مساعد مزرعتي',
+              style: theme.textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          IconButton(
+            onPressed: _leave,
+            icon: const Icon(Icons.close_rounded),
+            tooltip: 'إغلاق',
+          ),
+        ],
+      ),
     );
   }
 
@@ -694,11 +708,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
     final theme = Theme.of(context);
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: theme.colorScheme.errorContainer,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
@@ -761,6 +775,88 @@ class _AssistantScreenState extends State<AssistantScreen> {
     );
   }
 
+  Widget _conversation(BuildContext context) {
+    final theme = Theme.of(context);
+    if (_bubbles.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'اتكلم براحتك… اسألني عن أي تاجر، أو قولي ضيف وزن أو تحصيل.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyLarge,
+          ),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _bubbles.length,
+      itemBuilder: (context, index) {
+        final bubble = _bubbles[index];
+        return Align(
+          alignment:
+              bubble.fromUser ? Alignment.centerRight : Alignment.centerLeft,
+          child: Container(
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            constraints: const BoxConstraints(maxWidth: 300),
+            decoration: BoxDecoration(
+              color: bubble.fromUser
+                  ? theme.colorScheme.primary.withValues(alpha: 0.12)
+                  : theme.colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(bubble.text, style: theme.textTheme.bodyMedium),
+          ),
+        );
+      },
+    );
+  }
+
+  /// The only thing on screen about the call: a meter that moves with his
+  /// voice, so a deaf microphone is visible instead of silent.
+  Widget _listening(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _caption,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.primary),
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<double>(
+            valueListenable: _micLevel,
+            builder: (context, level, _) {
+              return Container(
+                width: 160,
+                height: 6,
+                alignment: Alignment.centerRight,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: FractionallySizedBox(
+                  widthFactor: level <= 0.02 ? 0.02 : level,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _retry() async {
     if (!mounted) return;
     setState(() {
@@ -775,27 +871,16 @@ class _AssistantScreenState extends State<AssistantScreen> {
     await _open();
   }
 
-  /// The red button ends the conversation: the socket, the speaker and the
-  /// microphone all go, then the sheet closes. It never leaves a session
-  /// running behind a closed screen.
   Future<void> _leave() async {
     _leaving = true;
     _reconnect?.cancel();
     _muteSafety?.cancel();
     _levelTimer?.cancel();
-    _levelTimer = null;
-    _muted = false;
     await _tts.stop();
     await _player.stop();
     await _micSub?.cancel();
     _micSub = null;
-    try {
-      await _recorder?.stop();
-    } catch (_) {
-      // The recorder may already be gone; nothing to stop.
-    }
     await _client?.close();
-    _client = null;
     if (!mounted) return;
     Navigator.of(context).maybePop();
   }
@@ -809,227 +894,5 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _bubbles.clear();
     });
     await _leave();
-  }
-}
-
-/// The call itself: a title, the state as a word, the assistant circle, a
-/// meter that moves with his voice, his own words, and one red button that
-/// ends it. It holds no state, so the tests render exactly what ships.
-class AssistantCallView extends StatelessWidget {
-  const AssistantCallView({
-    super.key,
-    required this.caption,
-    required this.level,
-    required this.heard,
-    required this.onHangUp,
-    this.error,
-    this.onRetry,
-    this.onKey,
-  });
-
-  static const Color navy = Color(0xFF0E2233);
-  static const Color green = Color(0xFF27A277);
-  static const Color hangUp = Color(0xFFD64545);
-
-  final String caption;
-  final ValueListenable<double> level;
-  final List<String> heard;
-  final VoidCallback onHangUp;
-  final String? error;
-  final VoidCallback? onRetry;
-  final VoidCallback? onKey;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF0B1B29), Color(0xFF133A2E)],
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              const SizedBox(height: 22),
-              const Text(
-                'مساعد مزرعتي',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 19,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                caption,
-                style: const TextStyle(color: Colors.white60, fontSize: 14),
-              ),
-              if (error != null) _errorCard(),
-              const Spacer(),
-              _micCircle(),
-              const SizedBox(height: 26),
-              _wave(),
-              const Spacer(),
-              _heard(),
-              const SizedBox(height: 26),
-              _hangUpButton(),
-              const SizedBox(height: 26),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _errorCard() {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: hangUp.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            error ?? '',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 13,
-              height: 1.5,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              TextButton(
-                onPressed: onRetry,
-                child: const Text('جرب تاني'),
-              ),
-              if (onKey != null)
-                TextButton(
-                  onPressed: onKey,
-                  child: const Text('المفتاح'),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _micCircle() {
-    return Container(
-      width: 170,
-      height: 170,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: Colors.white.withValues(alpha: 0.07),
-        border: Border.all(
-          color: green.withValues(alpha: 0.7),
-          width: 2,
-        ),
-      ),
-      child: const Icon(Icons.mic_rounded, color: Colors.white, size: 64),
-    );
-  }
-
-  /// The level meter: it moves with his voice, so a deaf microphone shows.
-  Widget _wave() {
-    return ValueListenableBuilder<double>(
-      valueListenable: level,
-      builder: (context, value, _) {
-        final heights = <double>[
-          10 + 8 * value,
-          22 + 18 * value,
-          34 + 26 * value,
-          18 + 14 * value,
-          8 + 8 * value,
-        ];
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            for (final height in heights)
-              Container(
-                width: 5,
-                height: height,
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                decoration: BoxDecoration(
-                  color: green,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _heard() {
-    if (heard.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 32),
-        child: Text(
-          'اتكلم براحتك… اسألني عن أي تاجر، أو قولي ضيف وزن أو تحصيل.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: Colors.white54, fontSize: 15, height: 1.6),
-        ),
-      );
-    }
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 190),
-      child: ListView.builder(
-        shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(horizontal: 26),
-        itemCount: heard.length,
-        itemBuilder: (context, index) {
-          return Container(
-            margin: const EdgeInsets.symmetric(vertical: 5),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Text(
-              heard[index],
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                height: 1.6,
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _hangUpButton() {
-    return Semantics(
-      button: true,
-      label: 'إنهاء المحادثة',
-      child: GestureDetector(
-        onTap: onHangUp,
-        child: Container(
-          width: 62,
-          height: 62,
-          decoration: const BoxDecoration(
-            color: hangUp,
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(
-            Icons.call_end_rounded,
-            color: Colors.white,
-            size: 30,
-          ),
-        ),
-      ),
-    );
   }
 }
