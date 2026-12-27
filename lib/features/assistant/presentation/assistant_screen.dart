@@ -50,6 +50,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
   Timer? _levelTimer;
   Timer? _muteSafety;
   Timer? _reconnect;
+  Timer? _keepAlive;
+  Timer? _stall;
   String? _key;
   String _caption = '';
   String? _error;
@@ -82,6 +84,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _leaving = true;
     _reconnect?.cancel();
     _muteSafety?.cancel();
+    _keepAlive?.cancel();
+    _stall?.cancel();
     _levelTimer?.cancel();
     _micSub?.cancel();
     _recorder?.dispose();
@@ -340,6 +344,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _calibrating = true;
       _playbackAt = DateTime.now();
       _tailGuardUntil = null;
+      // Silence upstream keeps the mobile network's flow alive while the
+      // model's own voice plays. The model hears nothing: it is digital
+      // silence, and the hard mute still decides what it may hear.
+      _keepAlive?.cancel();
+      _keepAlive = Timer.periodic(const Duration(milliseconds: 500), (_) {
+        if (!_speaking) return;
+        _client?.sendAudio(Uint8List(1600));
+      });
       _muteSafety?.cancel();
       // Backstop: never leave the microphone muted, whatever the player does.
       _muteSafety = Timer(const Duration(seconds: 45), _onAudioFinished);
@@ -352,6 +364,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
       }
     }
     _player.write(chunk);
+    _stall?.cancel();
+    _stall = Timer(const Duration(seconds: 2), () {
+      if (!mounted || !_speaking) return;
+      setState(() => _caption = 'النت بطيء…');
+    });
   }
 
   Future<void> _answer(String text) async {
@@ -382,6 +399,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _calibrating = false;
     _echoPeak = 0;
     _playbackAt = null;
+    _keepAlive?.cancel();
+    _keepAlive = null;
+    _stall?.cancel();
+    _stall = null;
     _tailGuardUntil = DateTime.now().add(const Duration(milliseconds: 500));
     _muteSafety?.cancel();
     _muteSafety = null;
@@ -737,7 +758,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     return '${_audioFormat ?? 'pcm'} · chunks ${stats['chunks']} · '
         'gaps>40ms ${stats['gapsOver40']} (max ${stats['maxGapMs']}ms) · '
         'underruns ${stats['underruns']} · drops ${stats['drops']} · '
-        'buf ${stats['bufferMs']}ms';
+        'buf ${stats['bufferMs']}ms · lead ${stats['leadMs'] ?? '?'}ms';
   }
 
   Widget _errorBar(BuildContext context) {
@@ -832,6 +853,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _leaving = true;
     _reconnect?.cancel();
     _muteSafety?.cancel();
+    _keepAlive?.cancel();
+    _stall?.cancel();
     _levelTimer?.cancel();
     _levelTimer = null;
     _muted = false;
