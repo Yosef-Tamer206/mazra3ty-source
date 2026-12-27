@@ -1,0 +1,588 @@
+package com.example.mazra3ty
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.os.Build
+import android.os.Process
+import android.os.SystemClock
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * The whole voice path of the assistant, in one place and off the Dart side.
+ *
+ * Capture runs on its own urgent thread with the platform's echo canceller and
+ * noise suppressor on the voice-communication source, so the phone stays in a
+ * mode that suits a conversation. Playback runs at the device's own rate on a
+ * second thread that keeps a small low-latency track topped up from a ring
+ * buffer, so a jittery socket costs latency, never a hole in the sound.
+ *
+ * The gate lives here too: while a reply is playing nothing reaches the model
+ * unless he talks over it, and the frame that decides that is the frame that
+ * is then sent. Nothing above this class can open the microphone mid-reply.
+ */
+class VoiceEngine(
+    private val context: Context,
+    private val emit: (Map<String, Any?>) -> Unit
+) {
+    private val running = AtomicBoolean(false)
+    private val speaking = AtomicBoolean(false)
+    private val holding = AtomicBoolean(false)
+    private val endRequested = AtomicBoolean(false)
+
+    private var record: AudioRecord? = null
+    private var aec: AcousticEchoCanceler? = null
+    private var ns: NoiseSuppressor? = null
+    private var captureThread: Thread? = null
+
+    private var track: AudioTrack? = null
+    private var feedThread: Thread? = null
+    private val ring = Ring(1 shl 19)
+
+    private var micRate = 16000
+    private var modelRate = 24000
+    private var deviceRate = 48000
+
+    // Counted where the thing happens: frames read from the phone, frames the
+    // gate held back, frames actually handed to the socket, and the frames
+    // that took the turn back.
+    private val micFrames = AtomicInteger(0)
+    private val micHeld = AtomicInteger(0)
+    private val micSent = AtomicInteger(0)
+    private val bargeIns = AtomicInteger(0)
+
+    private val chunks = AtomicInteger(0)
+    private val drops = AtomicInteger(0)
+    private val gapsOver40 = AtomicInteger(0)
+    private val maxGapMs = AtomicLong(0)
+    private val lastArrival = AtomicLong(0)
+    private val bytesIn = AtomicLong(0)
+    private var underrunsAtStart = 0
+    private var leadMs = 1000
+    private var tailMs = 0L
+    private var bufferMs = 0L
+
+    @Volatile private var echoPeak = 0.0
+    @Volatile private var calibrating = false
+    private var calibrateFrom = 0L
+    @Volatile private var endRequestedAt = 0L
+    private var bargeHits = 0
+    private var lastLevel = 0L
+
+    val isSpeaking: Boolean get() = speaking.get()
+
+    fun stats(): Map<String, Any?> = mapOf(
+        "mic" to micFrames.get(),
+        "held" to micHeld.get(),
+        "sent" to micSent.get(),
+        "barge" to bargeIns.get(),
+        "chunks" to chunks.get(),
+        "drops" to drops.get(),
+        "gapsOver40" to gapsOver40.get(),
+        "maxGapMs" to maxGapMs.get(),
+        "underruns" to underruns(),
+        "bufferMs" to bufferMs,
+        "leadMs" to leadMs,
+        "tailMs" to tailMs,
+        "devRate" to deviceRate,
+        "mode" to audioMode(),
+        "speaking" to speaking.get(),
+        "holding" to holding.get()
+    )
+
+    private fun underruns(): Long {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return -1
+        val t = track ?: return -1
+        return (t.underrunCount - underrunsAtStart).toLong()
+    }
+
+    private fun audioMode(): Int = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        am?.mode ?: -1
+    } catch (_: Throwable) {
+        -1
+    }
+
+    // ---------------------------------------------------------------- start
+
+    fun start(mic: Int, model: Int): Map<String, Any?> {
+        if (running.get()) return stats()
+        micRate = mic
+        modelRate = model
+        running.set(true)
+        speaking.set(false)
+        endRequested.set(false)
+        micFrames.set(0)
+        micHeld.set(0)
+        micSent.set(0)
+        bargeIns.set(0)
+        chunks.set(0)
+        drops.set(0)
+        gapsOver40.set(0)
+        maxGapMs.set(0)
+        lastArrival.set(0)
+        bytesIn.set(0)
+        tailMs = 0
+        ring.clear()
+        val micOk = openMic()
+        val outOk = openTrack()
+        if (!micOk || !outOk) {
+            stop()
+            return mapOf("ok" to false, "mic" to micOk, "out" to outOk)
+        }
+        return stats() + mapOf("ok" to true, "aec" to (aec != null), "ns" to (ns != null))
+    }
+
+    private fun openMic(): Boolean {
+        return try {
+            val minBuf = AudioRecord.getMinBufferSize(
+                micRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            val buffer = max(minBuf * 2, micRate * 2 / 5) // at least 200 ms of room
+            @Suppress("DEPRECATION")
+            val created = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                micRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                buffer
+            )
+            if (created.state != AudioRecord.STATE_INITIALIZED) {
+                created.release()
+                return false
+            }
+            // The platform's own echo canceller and noise suppressor: the reply
+            // must not come back in through the microphone.
+            try {
+                if (AcousticEchoCanceler.isAvailable()) {
+                    aec = AcousticEchoCanceler.create(created.audioSessionId)
+                    aec?.enabled = true
+                }
+            } catch (_: Throwable) {
+            }
+            try {
+                if (NoiseSuppressor.isAvailable()) {
+                    ns = NoiseSuppressor.create(created.audioSessionId)
+                    ns?.enabled = true
+                }
+            } catch (_: Throwable) {
+            }
+            created.startRecording()
+            record = created
+            captureThread = Thread { captureLoop(created) }.also { it.start() }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun openTrack(): Boolean {
+        return try {
+            val native = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
+                        ?: 48000
+                } catch (_: Throwable) {
+                    48000
+                }
+            } else {
+                48000
+            }
+            deviceRate = if (native in 8000..192000) native else 48000
+            val minBuf = AudioTrack.getMinBufferSize(
+                deviceRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            // The track holds a fraction of a second: enough to absorb how the
+            // feeder thread gets scheduled, small enough to stay on the fast
+            // path. The socket's jitter is absorbed by the ring behind it.
+            val trackBytes = max(minBuf * 2, deviceRate * 2 / 8) // ~125 ms
+            bufferMs = trackBytes * 1000L / (deviceRate * 2L)
+            val builder = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(deviceRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(trackBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            }
+            val created = builder.build()
+            underrunsAtStart = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                created.underrunCount
+            } else {
+                0
+            }
+            track = created
+            feedThread = Thread { feedLoop(created) }.also { it.start() }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    // -------------------------------------------------------------- capture
+
+    private fun captureLoop(rec: AudioRecord) {
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        } catch (_: Throwable) {
+        }
+        val frameBytes = micRate * 2 / 50 // 20 ms
+        val buf = ByteArray(frameBytes)
+        while (running.get()) {
+            val read = try {
+                rec.read(buf, 0, buf.size)
+            } catch (_: Throwable) {
+                -1
+            }
+            if (read <= 0) {
+                Thread.sleep(5)
+                continue
+            }
+            if (read < buf.size) continue
+            val frame = buf.copyOf(read)
+            micFrames.incrementAndGet()
+            val level = rms(frame)
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastLevel > 110) {
+                lastLevel = now
+                emit(mapOf("type" to "level", "value" to level))
+            }
+            if (holding.get()) {
+                micHeld.incrementAndGet()
+                continue
+            }
+            if (speaking.get()) {
+                micHeld.incrementAndGet()
+                if (calibrating) {
+                    if (level > echoPeak) echoPeak = level
+                    if (now - calibrateFrom > 500) calibrating = false
+                    continue
+                }
+                // If the speaker's own echo is as loud as a voice, no threshold
+                // can tell them apart: stay quiet rather than answer ourselves.
+                val reliable = echoPeak < 0.8
+                val floorLevel = max(echoPeak * 1.6, 0.45)
+                if (reliable && level > floorLevel) {
+                    bargeHits++
+                    if (bargeHits >= 4) {
+                        bargeHits = 0
+                        // He took the turn: the reply stops here, and this very
+                        // frame is the first thing the model hears.
+                        stopTurn(notify: false)
+                        bargeIns.incrementAndGet()
+                        emit(mapOf("type" to "barge"))
+                        micSent.incrementAndGet()
+                        emit(mapOf("type" to "mic", "bytes" to frame))
+                    }
+                } else {
+                    bargeHits = 0
+                }
+                continue
+            }
+            bargeHits = 0
+            micSent.incrementAndGet()
+            emit(mapOf("type" to "mic", "bytes" to frame))
+        }
+    }
+
+    private fun rms(pcm: ByteArray): Double {
+        if (pcm.size < 4) return 0.0
+        var sum = 0.0
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val s = ((pcm[i].toInt() and 0xFF) or (pcm[i + 1].toInt() shl 8)).toShort().toDouble()
+            sum += s * s
+            i += 2
+        }
+        val mean = sum / (pcm.size / 2)
+        val value = sqrt(mean) / 32768.0
+        return if (value > 1.0) 1.0 else value
+    }
+
+    // ------------------------------------------------------------- playback
+
+    /** Model audio, already at the model's rate. */
+    fun write(pcm: ByteArray) {
+        if (!running.get() || pcm.isEmpty()) return
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastArrival.getAndSet(now)
+        if (previous != 0L) {
+            val gap = now - previous
+            if (gap > maxGapMs.get()) maxGapMs.set(gap)
+            if (gap > 40) gapsOver40.incrementAndGet()
+            if (gap > 500 && leadMs < 1500) leadMs = 1500
+        }
+        chunks.incrementAndGet()
+        bytesIn.addAndGet(pcm.size.toLong())
+        if (!speaking.get()) {
+            speaking.set(true)
+            endRequested.set(false)
+            echoPeak = 0.0
+            calibrating = true
+            calibrateFrom = now
+            bargeHits = 0
+            tailMs = 0
+        }
+        val resampled = resample(pcm, modelRate, deviceRate)
+        if (ring.write(resampled) < resampled.size) drops.incrementAndGet()
+    }
+
+    /** No more audio for this turn: it plays out, then the gate opens. */
+    fun endTurn() {
+        endRequestedAt = SystemClock.elapsedRealtime()
+        endRequested.set(true)
+    }
+
+    /** Cut the reply now. */
+    fun stopTurn(notify: Boolean = true) {
+        ring.clear()
+        endRequested.set(false)
+        endRequestedAt = 0L
+        try {
+            track?.pause()
+            track?.flush()
+            track?.play()
+        } catch (_: Throwable) {
+        }
+        if (speaking.getAndSet(false) && notify) {
+            tailMs = 0
+            emit(mapOf("type" to "turnEnd", "stats" to stats(), "cut" to true))
+        }
+    }
+
+    /** Something above this class decided the microphone must stay shut. */
+    fun hold(value: Boolean) {
+        holding.set(value)
+    }
+
+    private fun feedLoop(out: AudioTrack) {
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        } catch (_: Throwable) {
+        }
+        val block = ByteArray(deviceRate * 2 / 100) // 10 ms
+        var written = 0L
+        var started = false
+        var playing = false
+        while (running.get()) {
+            val available = ring.available()
+            // Wait for the reserve before the first sample, so a jittery socket
+            // does not open with a hole. After that the ring is the reserve.
+            if (!started) {
+                if (available < deviceRate * 2 * leadMs / 1000) {
+                    Thread.sleep(5)
+                    continue
+                }
+                started = true
+            }
+            val room = try {
+                out.availableForWrite()
+            } catch (_: Throwable) {
+                block.size
+            }
+            if (available >= block.size && room >= block.size) {
+                val n = ring.read(block, block.size)
+                if (n > 0 && !playing) {
+                    try {
+                        out.play()
+                        playing = true
+                    } catch (_: Throwable) {
+                    }
+                }
+                if (n > 0) {
+                    val wrote = try {
+                        out.write(block, 0, n, AudioTrack.WRITE_NON_BLOCKING)
+                    } catch (_: Throwable) {
+                        -1
+                    }
+                    if (wrote > 0) written += wrote.toLong()
+                }
+                continue
+            }
+            // Nothing left to play and the turn is over: the answer has finished
+            // coming out of the phone.
+            if (endRequested.get() && ring.available() == 0) {
+                val frames = written / 2
+                var drained = false
+                val waitFrom = SystemClock.elapsedRealtime()
+                while (SystemClock.elapsedRealtime() - waitFrom < 25000) {
+                    val head = try {
+                        out.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                    } catch (_: Throwable) {
+                        frames
+                    }
+                    if (head + 1 >= frames) {
+                        drained = true
+                        break
+                    }
+                    Thread.sleep(20)
+                }
+                tailMs = SystemClock.elapsedRealtime() - endRequestedAt
+                if (speaking.getAndSet(false)) {
+                    emit(mapOf("type" to "turnEnd", "stats" to stats(), "cut" to !drained))
+                }
+                endRequested.set(false)
+                started = false
+                written = 0
+            }
+            Thread.sleep(2)
+        }
+    }
+
+    // ---------------------------------------------------------------- stop
+
+    fun stop() {
+        running.set(false)
+        holding.set(false)
+        speaking.set(false)
+        endRequested.set(false)
+        captureThread?.let { t ->
+            try {
+                t.join(300)
+            } catch (_: Throwable) {
+            }
+        }
+        captureThread = null
+        try {
+            record?.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            record?.release()
+        } catch (_: Throwable) {
+        }
+        record = null
+        try {
+            aec?.release()
+        } catch (_: Throwable) {
+        }
+        aec = null
+        try {
+            ns?.release()
+        } catch (_: Throwable) {
+        }
+        ns = null
+        feedThread?.let { t ->
+            try {
+                t.join(300)
+            } catch (_: Throwable) {
+            }
+        }
+        feedThread = null
+        try {
+            track?.pause()
+        } catch (_: Throwable) {
+        }
+        try {
+            track?.flush()
+        } catch (_: Throwable) {
+        }
+        try {
+            track?.release()
+        } catch (_: Throwable) {
+        }
+        track = null
+        ring.clear()
+    }
+
+    // -------------------------------------------------------------- pieces
+
+    /** 16-bit mono PCM from one rate to another, carrying the fractional
+     *  position so chunk boundaries do not click. */
+    private fun resample(src: ByteArray, from: Int, to: Int): ByteArray {
+        val n = src.size / 2
+        if (n == 0) return ByteArray(0)
+        val samples = ShortArray(n)
+        val buf = java.nio.ByteBuffer.wrap(src).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buf.asShortBuffer().get(samples)
+        if (from == to) return src
+        val step = from.toDouble() / to
+        val outCount = floor(n / step).toInt()
+        val out = ByteArray(outCount * 2)
+        val ob = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        var pos = 0.0
+        for (i in 0 until outCount) {
+            val idx = pos.toInt()
+            val frac = pos - idx
+            val a = samples[min(idx, n - 1)].toDouble()
+            val b = samples[min(idx + 1, n - 1)].toDouble()
+            val v = a + (b - a) * frac
+            ob.putShort(v.coerceIn(-32768.0, 32767.0).toInt().toShort())
+            pos += step
+        }
+        return out
+    }
+
+    /** A plain byte ring: the socket writes, the feeder reads, neither waits. */
+    private class Ring(capacity: Int) {
+        private val buffer = ByteArray(capacity)
+        private var head = 0
+        private var tail = 0
+        private var size = 0
+
+        @Synchronized
+        fun write(src: ByteArray): Int {
+            val room = buffer.size - size
+            val count = min(room, src.size)
+            var i = 0
+            while (i < count) {
+                buffer[(tail + i) % buffer.size] = src[i]
+                i++
+            }
+            tail = (tail + count) % buffer.size
+            size += count
+            return count
+        }
+
+        @Synchronized
+        fun read(dst: ByteArray, max: Int): Int {
+            val count = min(max, size)
+            var i = 0
+            while (i < count) {
+                dst[i] = buffer[(head + i) % buffer.size]
+                i++
+            }
+            head = (head + count) % buffer.size
+            size -= count
+            return count
+        }
+
+        @Synchronized
+        fun available(): Int = size
+
+        @Synchronized
+        fun clear() {
+            head = 0
+            tail = 0
+            size = 0
+        }
+    }
+}
