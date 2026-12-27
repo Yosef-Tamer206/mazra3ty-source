@@ -103,6 +103,10 @@ class GeminiLiveClient {
   int _turnAudioBytes = 0;
   bool _turnHadToolCall = false;
   bool _turnInterrupted = false;
+  /// Set by the screen when a turn cannot be an answer to anything the user
+  /// said. The reply is dropped where it arrives: it is never played, never
+  /// transcribed into the card, and its text is never fed back in.
+  bool suppressTurn = false;
   String? _resumeHandle;
   bool _disposed = false;
   bool _ready = false;
@@ -309,6 +313,7 @@ class GeminiLiveClient {
         if (parts is List) {
           for (final part in parts) {
             if (part is! Map) continue;
+            if (suppressTurn) continue;
             final spoken = part['text'];
             if (spoken is String && spoken.isNotEmpty) _turnText += spoken;
             final inline = part['inlineData'];
@@ -325,17 +330,20 @@ class GeminiLiveClient {
         }
       }
       if (serverContent['turnComplete'] == true) {
+        final suppressed = suppressTurn;
         final spoken = _turnText.trim();
         final hadAudio = _turnAudioBytes > 0;
         final hadTool = _turnHadToolCall;
         final interrupted = _turnInterrupted;
+        suppressTurn = false;
         _turnText = '';
         _turnAudioBytes = 0;
         _turnHadToolCall = false;
         _turnInterrupted = false;
-        if (interrupted) return;
-        // A turn that ran a tool often ends silent; that is not a failure.
-        if (hadAudio || spoken.isNotEmpty) {
+        if (suppressed || interrupted) {
+          // Nothing to play and nothing to say: the screen already knows.
+        } else if (hadAudio || spoken.isNotEmpty) {
+          // A turn that ran a tool often ends silent; that is not a failure.
           onReply(spoken);
         } else if (!hadTool) {
           onReply('');
