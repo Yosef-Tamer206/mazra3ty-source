@@ -392,6 +392,7 @@ class VoiceEngine(
         } catch (_: Throwable) {
         }
         val block = ByteArray(deviceRate * 2 / 100) // 10 ms
+        var pending = 0
         var written = 0L
         var started = false
         var playing = false
@@ -403,81 +404,84 @@ class VoiceEngine(
             if (turnGen.get() != myGen) {
                 myGen = turnGen.get()
                 written = 0
+                pending = 0
                 started = false
             }
-            val available = ring.available()
-            // Wait for the reserve before the first sample, so a jittery socket
-            // does not open with a hole. A reply shorter than the reserve must
-            // still be heard, so the end of the turn starts it as well.
             if (!started) {
-                if (available == 0) {
+                // Wait for the reserve so a jittery socket does not open with a
+                // hole; a reply shorter than the reserve still has to be heard,
+                // so the end of the turn starts it as well.
+                val reserve = deviceRate * 2 * leadMs / 1000
+                if (ring.available() == 0) {
                     Thread.sleep(5)
                     continue
                 }
-                if (available < deviceRate * 2 * leadMs / 1000 && !endRequested.get()) {
+                if (ring.available() < reserve && !endRequested.get()) {
                     Thread.sleep(5)
                     continue
                 }
                 started = true
-                baseHead = try {
-                    out.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-                } catch (_: Throwable) {
-                    0L
-                }
+                baseHead = headOf(out)
             }
-            val room = try {
-                out.getAvailableForWrite()
-            } catch (_: Throwable) {
-                block.size
-            }
-            if (available >= block.size && room >= block.size) {
-                val n = ring.read(block, block.size)
-                if (n > 0 && !playing) {
+            if (pending == 0 && ring.available() > 0) {
+                pending = ring.read(block, block.size)
+                if (pending > 0 && !playing) {
                     try {
                         out.play()
                         playing = true
                     } catch (_: Throwable) {
                     }
                 }
-                if (n > 0) {
-                    val wrote = try {
-                        out.write(block, 0, n, AudioTrack.WRITE_NON_BLOCKING)
-                    } catch (_: Throwable) {
-                        -1
-                    }
-                    if (wrote > 0) written += wrote.toLong()
+            }
+            if (pending > 0) {
+                val wrote = try {
+                    out.write(block, 0, pending, AudioTrack.WRITE_NON_BLOCKING)
+                } catch (_: Throwable) {
+                    -1
                 }
-                continue
+                if (wrote > 0) {
+                    written += wrote.toLong()
+                    if (wrote < pending) {
+                        System.arraycopy(block, wrote, block, 0, pending - wrote)
+                    }
+                    pending -= wrote
+                }
             }
             // Nothing left to play and the turn is over: the answer has finished
             // coming out of the phone.
-            if (endRequested.get() && ring.available() == 0) {
+            if (endRequested.get() && pending == 0 && ring.available() == 0) {
                 val frames = written / 2
                 var drained = false
                 val waitFrom = SystemClock.elapsedRealtime()
                 while (SystemClock.elapsedRealtime() - waitFrom < 25000) {
-                    val head = try {
-                        out.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-                    } catch (_: Throwable) {
-                        frames
-                    }
-                    if (head - baseHead + 1 >= frames) {
+                    if (headOf(out) - baseHead + 1 >= frames) {
                         drained = true
                         break
                     }
                     Thread.sleep(20)
                 }
-                tailMs = SystemClock.elapsedRealtime() - endRequestedAt
+                tailMs = if (endRequestedAt > 0) {
+                    SystemClock.elapsedRealtime() - endRequestedAt
+                } else {
+                    0L
+                }
                 if (speaking.getAndSet(false)) {
                     emit(mapOf("type" to "turnEnd", "stats" to stats(), "cut" to !drained))
                 }
                 endRequested.set(false)
                 started = false
-                written = 0
                 playing = false
+                written = 0
+                pending = 0
             }
             Thread.sleep(2)
         }
+    }
+
+    private fun headOf(out: AudioTrack): Long = try {
+        out.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+    } catch (_: Throwable) {
+        0L
     }
 
     // ---------------------------------------------------------------- stop
