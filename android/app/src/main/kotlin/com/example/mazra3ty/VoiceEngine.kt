@@ -79,7 +79,12 @@ class VoiceEngine(
     private var tailMs = 0L
     private var bufferMs = 0L
 
-    @Volatile private var echoPeak = 0.0
+    // Barge-in is judged against the room while the reply plays, not against a
+    // fixed number: the echo canceller makes his voice quieter than the echo
+    // was, so a fixed bar would never be cleared.
+    @Volatile private var noiseFloor = 0.0
+    @Volatile private var lastLevel = 0.0
+    @Volatile private var lastThr = 0.0
     @Volatile private var calibrating = false
     private var calibrateFrom = 0L
     @Volatile private var endRequestedAt = 0L
@@ -103,6 +108,8 @@ class VoiceEngine(
         "tailMs" to tailMs,
         "devRate" to deviceRate,
         "mode" to audioMode(),
+        "lvl" to (lastLevel * 100).toInt(),
+        "thr" to (lastThr * 100).toInt(),
         "speaking" to speaking.get(),
         "holding" to holding.get()
     )
@@ -286,19 +293,31 @@ class VoiceEngine(
                 continue
             }
             if (speaking.get()) {
-                micHeld.incrementAndGet()
+                // The gate holds this frame either way; the detector runs on
+                // the same buffer, before anything is dropped, so it can never
+                // be starved of the frame that would have taken the turn.
+                lastLevel = level
                 if (calibrating) {
-                    if (level > echoPeak) echoPeak = level
-                    if (now - calibrateFrom > 500) calibrating = false
+                    if (noiseFloor == 0.0 || level < noiseFloor) noiseFloor = level
+                    lastThr = max(noiseFloor * 2.5, noiseFloor + 0.02)
+                    if (now - calibrateFrom > 400) calibrating = false
+                    micHeld.incrementAndGet()
                     continue
                 }
-                // If the speaker's own echo is as loud as a voice, no threshold
-                // can tell them apart: stay quiet rather than answer ourselves.
-                val reliable = echoPeak < 0.8
-                val floorLevel = max(echoPeak * 1.6, 0.45)
-                if (reliable && level > floorLevel) {
+                // The floor follows the quiet parts of the room quickly and the
+                // loud parts slowly, so his voice stands out even under the
+                // speaker's own sound.
+                if (level < noiseFloor) {
+                    noiseFloor = level
+                } else {
+                    noiseFloor += (level - noiseFloor) * 0.02
+                }
+                val threshold = max(noiseFloor * 2.5, noiseFloor + 0.02)
+                lastThr = threshold
+                micHeld.incrementAndGet()
+                if (level > threshold && level > 0.02) {
                     bargeHits++
-                    if (bargeHits >= 4) {
+                    if (bargeHits >= 3) {
                         bargeHits = 0
                         // He took the turn: the reply stops here, and this very
                         // frame is the first thing the model hears.
@@ -354,7 +373,8 @@ class VoiceEngine(
         if (!speaking.get()) {
             speaking.set(true)
             endRequested.set(false)
-            echoPeak = 0.0
+            noiseFloor = 0.0
+            lastThr = 0.0
             calibrating = true
             calibrateFrom = now
             bargeHits = 0
