@@ -72,6 +72,15 @@ class _AssistantScreenState extends State<AssistantScreen> {
   // Frames that went upstream while a reply was playing. This must stay 0
   // unless he cuts in, and it is the number that proves the mute.
   int _micSentWhileSpeaking = 0;
+  // The microphone count at the moment the last reply finished playing. If a
+  // new reply starts with the count unchanged, nothing he said reached the
+  // model since, so the reply cannot be an answer to him.
+  int _micSentAtDrain = 0;
+  // Replies already played in this session, so a spontaneous first greeting
+  // is never mistaken for the model talking to itself.
+  int _answered = 0;
+  bool _toolRan = false;
+  int _selfTurns = 0;
   // While the reply plays the model gets nothing at all. Barge-in is decided
   // here, from the microphone, against the echo the speaker itself produces.
   double _echoPeak = 0;
@@ -360,8 +369,28 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   // ---------------------------------------------------------- the answer
 
+  /// True when a reply starting now has no new speech behind it: the model is
+  /// continuing on its own, which is exactly what "it answers itself" sounds
+  /// like when the microphone is already silent.
+  bool _isSelfTurn() {
+    if (_answered == 0) return false;
+    if (_toolRan) return false;
+    return _micSent == _micSentAtDrain;
+  }
+
   void _onAudio(Uint8List chunk) {
     if (!_audioStarted) {
+      // Already dropped this turn: do not count its remaining chunks twice.
+      if (_client?.suppressTurn == true) return;
+      if (_isSelfTurn()) {
+        // Drop the whole turn: not played, not written to the card, and its
+        // text never goes back into the session.
+        _selfTurns++;
+        _client?.suppressTurn = true;
+        return;
+      }
+      _answered++;
+      _toolRan = false;
       _audioStarted = true;
       _muted = true;
       // The client refuses microphone frames while this is set, so no path in
@@ -396,7 +425,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _player.write(chunk);
     _stall?.cancel();
     _stall = Timer(const Duration(seconds: 2), () {
-      if (!mounted || !_speaking) return;
+      // Once the turn is complete no more audio is coming: the phone is only
+      // playing out what it already holds, which is not a slow network.
+      if (!mounted || !_speaking || !_audioStarted) return;
       setState(() => _caption = 'النت بطيء…');
     });
   }
@@ -435,6 +466,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _stall?.cancel();
     _stall = null;
     _tailGuardUntil = DateTime.now().add(const Duration(milliseconds: 500));
+    _micSentAtDrain = _micSent;
     _client?.inputMuted = false;
     _muteSafety?.cancel();
     _muteSafety = null;
@@ -508,6 +540,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     String name,
     Map<String, dynamic> args,
   ) async {
+    _toolRan = true;
     final cubit = context.read<TradersCubit>();
     final state = cubit.state;
     if (state is! TradersLoaded) {
@@ -810,7 +843,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
         'underruns ${stats['underruns']} · drops ${stats['drops']} · '
         'buf ${stats['bufferMs']}ms · lead ${stats['leadMs'] ?? '?'}ms · '
         'mic $micSeen / held $micHeld / up $micSent / '
-        'up-while-reply $_micSentWhileSpeaking';
+        'up-while-reply $_micSentWhileSpeaking / '
+        'drain ${stats['tailMs'] ?? 0}ms · self $_selfTurns';
   }
 
   Widget _errorBar(BuildContext context) {
