@@ -151,6 +151,9 @@ class GeminiLiveClient {
   String lastNote = '-';
   String lastBody = '';
   String lastError = '';
+  /// Every refusal this session, model and code to the words Google used, so
+  /// one screenshot names what was refused and why.
+  final Map<String, String> refusals = <String, String>{};
 
   final BytesBuilder _utter = BytesBuilder(copy: true);
   final List<Map<String, dynamic>> _history = <Map<String, dynamic>>[];
@@ -432,7 +435,7 @@ class GeminiLiveClient {
     // All of them busy or refusing: one more go at the first after a breath,
     // because a spike is usually gone by the next second.
     if (_retryable) {
-      await Future<void>.delayed(const Duration(milliseconds: 600));
+      await Future<void>.delayed(const Duration(milliseconds: 2000));
       final parts = await _brainOnce(_brains.first, contents);
       if (parts != null) return parts;
     }
@@ -457,6 +460,7 @@ class GeminiLiveClient {
     };
     final res = await _post('models/$candidate:generateContent', body);
     if (res == null) {
+      refusals['$candidate $_status'] = lastBody;
       // Another model may well answer where this one would not.
       _retryable = _status == 400 ||
           _status == 404 ||
@@ -506,6 +510,7 @@ class GeminiLiveClient {
         },
       };
       final res = await _post('models/$model:generateContent', body);
+      if (res == null) refusals['$model $_status'] = lastBody;
       if (res != null) {
         final pcm = _pcm(_inlineAudio(res));
         if (pcm != null && pcm.isNotEmpty) {
@@ -573,7 +578,7 @@ class GeminiLiveClient {
       if (res.statusCode != 200) {
         lastRefusal = res.statusCode;
         var raw = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-        if (raw.length > 110) raw = raw.substring(0, 110);
+        if (raw.length > 240) raw = raw.substring(0, 240);
         lastBody = raw;
         return null;
       }
