@@ -33,7 +33,7 @@ class MainActivity : FlutterActivity() {
     private var gapsOver40 = 0
     private var lastArrival = 0L
     private var underrunsAtStart = 0
-    private var bufferMs = 0
+    private var bufferMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,7 +139,7 @@ class MainActivity : FlutterActivity() {
         } else {
             0
         }
-        bufferMs = if (sampleRate > 0) (bufferSize * 1000L / (sampleRate * 2L)) else 0
+        bufferMs = if (sampleRate > 0) (bufferSize * 1000L / (sampleRate * 2L)) else 0L
         // A quarter second of lead is collected before the first sample plays,
         // so the gaps in the network never reach his ears.
         val lead = bufferSize / 4
