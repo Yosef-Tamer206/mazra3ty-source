@@ -69,6 +69,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
   int _micSeen = 0;
   int _micHeld = 0;
   int _micSent = 0;
+  // Frames that went upstream while a reply was playing. This must stay 0
+  // unless he cuts in, and it is the number that proves the mute.
+  int _micSentWhileSpeaking = 0;
   // While the reply plays the model gets nothing at all. Barge-in is decided
   // here, from the microphone, against the echo the speaker itself produces.
   double _echoPeak = 0;
@@ -253,6 +256,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
             _bargeHits++;
             if (_bargeHits >= 4) {
               _bargeHits = 0;
+              if (_speaking) _micSentWhileSpeaking++;
               _stopSpeaking();
               _client?.inputMuted = false;
               // He took the turn: the tail guard from the reply he cut off
@@ -278,6 +282,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
           _micHeld++;
           return;
         }
+        if (_speaking) _micSentWhileSpeaking++;
         _micSent++;
         _client?.sendAudio(chunk);
       });
@@ -804,7 +809,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
         'gaps>40ms ${stats['gapsOver40']} (max ${stats['maxGapMs']}ms) · '
         'underruns ${stats['underruns']} · drops ${stats['drops']} · '
         'buf ${stats['bufferMs']}ms · lead ${stats['leadMs'] ?? '?'}ms · '
-        'mic $micSeen / held $micHeld / up $micSent';
+        'mic $micSeen / held $micHeld / up $micSent / '
+        'up-while-reply $_micSentWhileSpeaking';
   }
 
   Widget _errorBar(BuildContext context) {
