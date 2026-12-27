@@ -394,6 +394,353 @@ void main() {
   testWidgets('4 the command list', (tester) async {
     await shot(tester, const VoiceCommandsScreen(), '4-commands');
   });
+  testWidgets('8 design orb', (tester) async {
+    await shot(tester, const _DesignOrb(), '8-design-orb');
+  });
+
+  testWidgets('9 design call', (tester) async {
+    await shot(tester, const _DesignCall(), '9-design-call');
+  });
+
+  testWidgets('10 design sheet', (tester) async {
+    await shot(tester, const _DesignSheet(), '10-design-sheet');
+  });
+
 }
 
 // Kept in the repo so the renders can be produced again with one command.
+
+/// Design A: one orb. Nothing on screen but the voice and his own sentence.
+class _DesignOrb extends StatelessWidget {
+  const _DesignOrb();
+
+  static const Color _navy = Color(0xFF0E2233);
+  static const Color _green = Color(0xFF27A277);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _navy,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Positioned(
+              top: 6,
+              left: 6,
+              child: IconButton(
+                onPressed: () {},
+                icon: const Icon(Icons.close_rounded, color: Colors.white70),
+              ),
+            ),
+            Column(
+              children: [
+                const Spacer(),
+                Container(
+                  width: 210,
+                  height: 210,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: const RadialGradient(
+                      colors: [Color(0xFF1C5C4A), _green],
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: _green.withValues(alpha: 0.45),
+                        blurRadius: 60,
+                        spreadRadius: 6,
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.mic_rounded,
+                    color: Colors.white,
+                    size: 78,
+                  ),
+                ),
+                const SizedBox(height: 30),
+                const Text(
+                  'بتسمعك…',
+                  style: TextStyle(color: Colors.white70, fontSize: 15),
+                ),
+                const Spacer(),
+                Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 32),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: const Text(
+                    'ضيف وزن ٢٥٠ كيلو لأحمد وليد',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      height: 1.6,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 28),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Design B: a phone call. The assistant is the person you are talking to.
+class _DesignCall extends StatelessWidget {
+  const _DesignCall();
+
+  static const Color _green = Color(0xFF27A277);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF0B1B29), Color(0xFF133A2E)],
+          ),
+        ),
+        child: SafeArea(
+          child: Column(
+            children: [
+              const SizedBox(height: 22),
+              const Text(
+                'مساعد مزرعتي',
+                style: TextStyle(color: Colors.white, fontSize: 19),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'بتسمعك…',
+                style: TextStyle(color: Colors.white60, fontSize: 14),
+              ),
+              const Spacer(),
+              Container(
+                width: 170,
+                height: 170,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.07),
+                  border: Border.all(
+                    color: _green.withValues(alpha: 0.7),
+                    width: 2,
+                  ),
+                ),
+                child: const Icon(
+                  Icons.mic_rounded,
+                  color: Colors.white,
+                  size: 64,
+                ),
+              ),
+              const SizedBox(height: 26),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (final height in [10.0, 22.0, 34.0, 18.0, 8.0])
+                    Container(
+                      width: 5,
+                      height: height,
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      decoration: BoxDecoration(
+                        color: _green,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                ],
+              ),
+              const Spacer(),
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 26),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Text(
+                  'ضيف وزن ٢٥٠ كيلو لأحمد وليد',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    height: 1.6,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 30),
+              Container(
+                width: 62,
+                height: 62,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFD64545),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.call_end_rounded,
+                  color: Colors.white,
+                  size: 30,
+                ),
+              ),
+              const SizedBox(height: 26),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Design C: today's sheet, cleaned up: his words, one pill, one close.
+class _DesignSheet extends StatelessWidget {
+  const _DesignSheet();
+
+  static const Color _navy = Color(0xFF0E2233);
+  static const Color _green = Color(0xFF27A277);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF3F7F4),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 8, 6),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'مساعد مزرعتي',
+                      style: TextStyle(
+                        color: _navy,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () {},
+                    icon: const Icon(Icons.close_rounded, color: _navy),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _navy.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Text(
+                        'ضيف وزن ٢٥٠ كيلو لأحمد وليد',
+                        style: TextStyle(color: _navy, fontSize: 15),
+                      ),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _navy.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Text(
+                        'وكم باقي على محمود سيد؟',
+                        style: TextStyle(color: _navy, fontSize: 15),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _navy.withValues(alpha: 0.08),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: const BoxDecoration(
+                        color: _green,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.mic_rounded,
+                        color: Colors.white,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'بتسمعك…',
+                            style: TextStyle(color: _green, fontSize: 13),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              for (final height in [6.0, 12.0, 18.0, 10.0, 5.0])
+                                Container(
+                                  width: 4,
+                                  height: height,
+                                  margin: const EdgeInsets.only(right: 3),
+                                  decoration: BoxDecoration(
+                                    color: _navy.withValues(alpha: 0.35),
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
