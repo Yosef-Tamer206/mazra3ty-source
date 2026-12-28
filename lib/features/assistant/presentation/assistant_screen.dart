@@ -469,7 +469,9 @@ class _AssistantScreenState extends State<AssistantScreen>
         });
       }
     }
-    _voice.write(chunk);
+    // The whole reply is here already: it goes to the track in one piece, at
+    // the rate it was written at, and the system paces it.
+    _voice.writeFile(chunk, _client?.playRate ?? 24000);
     // Watchdog: if the engine never reports the end of a turn, the screen ends
     // it rather than leaving him unheard for ever.
     _muteSafety?.cancel();
@@ -1105,7 +1107,9 @@ class _AssistantScreenState extends State<AssistantScreen>
         'barge ${stats['barge']} / drain ${stats['tailMs']}ms · '
         'rec ${stats['rec']}/${stats['recording']} first ${stats['first']}ms '
         'rd ${stats['readErr']} ${stats['recErr']} · '
-        'dev ${stats['devRate']}Hz · mode ${stats['mode']} · '
+        'dev ${stats['devRate']}Hz · wav ${stats['wavRate']}/'
+        '${stats['trackRate']} · file ${stats['file']} · '
+        'mode ${stats['mode']} · '
         'lvl ${stats['lvl']}/${stats['thr']} · '
         'live ${_sessionReady ? 'up' : 'down'} · self $_selfTurns · '
         'tool ${_lastTool ?? '-'} · '
