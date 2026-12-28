@@ -147,6 +147,9 @@ class GeminiLiveClient {
   int turns = 0;
   int lastRefusal = 0;
   int ttsRate = 0;
+  /// The rate the reply must be played at. Zero means it was not usable, and
+  /// the phone's own voice reads that sentence instead of a wrong-speed one.
+  int playRate = 24000;
   int framesSeen = 0;
   int utts = 0;
   int lastThr = 0;
@@ -533,7 +536,7 @@ class GeminiLiveClient {
       if (res == null) refusals['$model $_status'] = lastBody;
       if (res != null) {
         final pcm = _pcm(_inlineAudio(res));
-        if (pcm != null && pcm.isNotEmpty) {
+        if (pcm != null && pcm.isNotEmpty && _rateOk()) {
           ttsMode = 'gemini';
           ttsMs = watch.elapsedMilliseconds;
           return pcm;
@@ -561,7 +564,7 @@ class GeminiLiveClient {
       final res2 = await _post('interactions', body2);
       if (res2 != null) {
         final pcm = _pcm(_stepAudio(res2));
-        if (pcm != null && pcm.isNotEmpty) {
+        if (pcm != null && pcm.isNotEmpty && _rateOk()) {
           ttsMode = 'gemini';
           ttsMs = watch.elapsedMilliseconds;
           return pcm;
@@ -706,10 +709,25 @@ class GeminiLiveClient {
     return null;
   }
 
-  /// Base64 to the bare 24 kHz samples: a WAV header is removed, a raw buffer
-  /// is used as it is.
+  /// Whether the reply's rate is one a speaker track can open. A reply at a
+  /// rate we cannot play is never played at the wrong speed: that sentence
+  /// goes to the phone's own voice, and the line says why.
+  bool _rateOk() {
+    final rate = ttsRate > 0 ? ttsRate : 24000;
+    if (rate < 8000 || rate > 192000) {
+      lastNote = 'tts rate $rate';
+      playRate = 0;
+      return false;
+    }
+    playRate = rate;
+    return true;
+  }
+
+  /// Base64 to the bare samples: a WAV header is removed, a raw buffer is used
+  /// as it is, and the rate it was written at is read from the header.
   Uint8List? _pcm(String? data) {
     if (data == null || data.isEmpty) return null;
+    ttsRate = 0;
     Uint8List bytes;
     try {
       bytes = base64Decode(data);
