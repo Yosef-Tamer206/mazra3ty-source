@@ -154,6 +154,10 @@ class GeminiLiveClient {
   String lastNote = '-';
   String lastBody = '';
   String lastError = '';
+  /// What a refusal said about waiting: seconds until it clears, and whether
+  /// it named a daily allowance that a retry cannot fix.
+  int retrySeconds = 0;
+  bool dailyLimit = false;
   /// Every refusal this session, model and code to the words Google used, so
   /// one screenshot names what was refused and why.
   final Map<String, String> refusals = <String, String>{};
@@ -298,21 +302,34 @@ class GeminiLiveClient {
         // A refusal is not his line: name it so it shows on the line instead
         // of being guessed at.
         final busy = lastRefusal == 429 || lastRefusal >= 500;
-        lastNote = lastRefusal == 0 ? 'net' : 'ref $lastRefusal';
+        final spent = dailyLimit;
+        final hours = retrySeconds > 0 ? (retrySeconds / 3600).ceil() : 0;
+        lastNote = spent
+            ? 'ref $lastRefusal day ${hours}h'
+            : lastRefusal == 0
+                ? 'net'
+                : 'ref $lastRefusal';
         onState(
           LiveState.failed,
           lastRefusal == 0
               ? 'النت فصل، جرب تاني.'
-              : busy
-                  ? 'جوجل مشغولة دلوقتي. جرب تاني.'
-                  : 'جوجل رفضت الطلب ($lastRefusal). جرب تاني.',
+              : spent
+                  ? 'الحد اليومي خلص. هيرجع بعد $hours ساعة.'
+                  : busy
+                      ? 'جوجل مشغولة دلوقتي. جرب تاني.'
+                      : 'جوجل رفضت الطلب ($lastRefusal). جرب تاني.',
         );
         // Silence is the worst answer there is: the phone says it out loud,
-        // and it says which of the two it was.
+        // and it says which of the three it was. A limit that needs hours is
+        // not "try again": saying so is what stops him retrying all night.
         onReply(
-          busy
-              ? 'جوجل مشغولة دلوقتي، بحاول تاني.'
-              : 'مش قادر أوصل دلوقتي. جرب تاني.',
+          lastRefusal == 0
+              ? 'مش قادر أوصل دلوقتي. جرب تاني.'
+              : spent
+                  ? 'الحد اليومي خلص، جرّب بعد كام ساعة.'
+                  : busy
+                      ? 'جوجل مشغولة دلوقتي، بحاول تاني.'
+                      : 'مش قادر أوصل دلوقتي. جرب تاني.',
         );
         return;
       }
@@ -437,7 +454,7 @@ class GeminiLiveClient {
     }
     // All of them busy or refusing: one more go at the first after a breath,
     // because a spike is usually gone by the next second.
-    if (_retryable) {
+    if (_retryable && !dailyLimit) {
       await Future<void>.delayed(const Duration(milliseconds: 2000));
       final parts = await _brainOnce(_brains.first, contents);
       if (parts != null) return parts;
@@ -585,6 +602,7 @@ class GeminiLiveClient {
         var raw = text.replaceAll(RegExp(r'\s+'), ' ').trim();
         if (raw.length > 240) raw = raw.substring(0, 240);
         lastBody = raw;
+        _readLimit(text);
         return null;
       }
       final decoded = jsonDecode(text);
@@ -604,6 +622,45 @@ class GeminiLiveClient {
       }
       return null;
     }
+  }
+
+  /// Reads Google's own words about waiting: retryDelay in the details, and a
+  /// PerDay quota id, which no amount of retrying will clear.
+  void _readLimit(String body) {
+    retrySeconds = 0;
+    dailyLimit = false;
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) {
+        final error = decoded['error'];
+        if (error is Map) {
+          final details = error['details'];
+          if (details is List) {
+            for (final detail in details) {
+              if (detail is! Map) continue;
+              final delay = detail['retryDelay'];
+              if (delay is String) {
+                final match = RegExp(r'^(\d+)').firstMatch(delay);
+                if (match != null) {
+                  retrySeconds = int.tryParse(match.group(1)!) ?? 0;
+                }
+              }
+              final violations = detail['violations'];
+              if (violations is List) {
+                for (final violation in violations) {
+                  if (violation is! Map) continue;
+                  final id = violation['quotaId']?.toString() ?? '';
+                  if (id.contains('PerDay')) dailyLimit = true;
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // A body that is not JSON says nothing about waiting.
+    }
+    if (retrySeconds >= 3600) dailyLimit = true;
   }
 
   String? _inlineAudio(Map<String, dynamic> res) {
