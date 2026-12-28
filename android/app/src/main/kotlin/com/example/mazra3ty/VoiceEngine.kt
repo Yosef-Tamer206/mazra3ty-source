@@ -100,6 +100,14 @@ class VoiceEngine(
     @Volatile private var firstFrameAt = 0L
     @Volatile private var readErrors = 0
     @Volatile private var startedAt = 0L
+    @Volatile private var fileBytes = 0
+    @Volatile private var fileRate = 0
+    @Volatile private var fileBaseHead = 0L
+    // The reply being played whole, from a file, by its own thread. The feeder
+    // must not call the end of the turn while this is set: the ring is empty
+    // the whole time, so it would open the microphone over the reply.
+    @Volatile private var filePlaying = false
+    private var fileThread: Thread? = null
 
     val isSpeaking: Boolean get() = speaking.get()
 
@@ -138,7 +146,12 @@ class VoiceEngine(
         },
         "recErr" to recErr,
         "first" to firstFrameAt,
-        "readErr" to readErrors
+        "readErr" to readErrors,
+        // What came in and what it is played at, so a wrong rate is visible on
+        // the line instead of being guessed at by ear.
+        "wavRate" to fileRate,
+        "trackRate" to deviceRate,
+        "file" to fileBytes
     )
 
     private fun underruns(): Long {
@@ -170,6 +183,7 @@ class VoiceEngine(
         modelRate = model
         running.set(true)
         speaking.set(false)
+        filePlaying = false
         endRequested.set(false)
         micFrames.set(0)
         micHeld.set(0)
@@ -432,6 +446,94 @@ class VoiceEngine(
         if (ring.write(resampled) < resampled.size) drops.incrementAndGet()
     }
 
+    /**
+     * A whole reply in one piece, at the rate it was decoded at.
+     *
+     * The reply is complete before it gets here, so nothing has to be buffered
+     * against a network: it goes straight at the track with blocking writes,
+     * on a thread of its own, and the operating system paces us. The ring and
+     * the feeder are for audio that arrives in bits; this path does not use
+     * them.
+     */
+    fun writeFile(pcm: ByteArray, rate: Int) {
+        if (!running.get() || pcm.isEmpty()) return
+        val now = SystemClock.elapsedRealtime()
+        chunks.incrementAndGet()
+        bytesIn.addAndGet(pcm.size.toLong())
+        fileBytes = pcm.size
+        fileRate = rate
+        if (!speaking.get()) {
+            speaking.set(true)
+            endRequested.set(false)
+            noiseFloor = 0.0
+            lastThr = 0.0
+            calibrating = true
+            calibrateFrom = now
+            bargeHits = 0
+            tailMs = 0
+        }
+        val gen = turnGen.get()
+        filePlaying = true
+        // Resampling a megabyte on the caller's thread is a visible stall: the
+        // caller is the platform thread, so the work goes with the audio.
+        fileThread = Thread {
+            val samples = if (rate in 8000..192000 && rate != deviceRate) {
+                resample(pcm, rate, deviceRate)
+            } else {
+                pcm
+            }
+            playWhole(samples, gen)
+        }.also { it.start() }
+    }
+
+    private fun playWhole(samples: ByteArray, gen: Int) {
+        val out = track ?: return
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        } catch (_: Throwable) {
+        }
+        fileBaseHead = headOf(out)
+        try {
+            out.play()
+        } catch (_: Throwable) {
+        }
+        val block = 8192 // 4096 samples: about 85 ms at 48 kHz
+        var offset = 0
+        while (offset < samples.size && running.get() && turnGen.get() == gen) {
+            val count = min(block, samples.size - offset)
+            val wrote = try {
+                // Blocking: the track says when it has room, so it is never
+                // left empty because a thread was not scheduled in time.
+                out.write(samples, offset, count)
+            } catch (_: Throwable) {
+                -1
+            }
+            if (wrote <= 0) break
+            offset += wrote
+        }
+        val frames = offset / 2
+        var drained = false
+        val waitFrom = SystemClock.elapsedRealtime()
+        while (running.get() && turnGen.get() == gen) {
+            if (headOf(out) - fileBaseHead >= frames) {
+                drained = true
+                break
+            }
+            if (SystemClock.elapsedRealtime() - waitFrom > 25000) break
+            Thread.sleep(10)
+        }
+        tailMs = if (endRequestedAt > 0) {
+            SystemClock.elapsedRealtime() - endRequestedAt
+        } else {
+            0L
+        }
+        filePlaying = false
+        if (turnGen.get() == gen && speaking.getAndSet(false)) {
+            endRequested.set(false)
+            emit(mapOf("type" to "turnEnd", "stats" to stats(), "cut" to !drained))
+        }
+    }
+
     /** No more audio for this turn: it plays out, then the gate opens. */
     fun endTurn() {
         endRequestedAt = SystemClock.elapsedRealtime()
@@ -440,6 +542,7 @@ class VoiceEngine(
 
     /** Cut the reply now. */
     fun stopTurn(notify: Boolean = true) {
+        filePlaying = false
         ring.clear()
         endRequested.set(false)
         endRequestedAt = 0L
@@ -524,7 +627,9 @@ class VoiceEngine(
             }
             // Nothing left to play and the turn is over: the answer has finished
             // coming out of the phone.
-            if (endRequested.get() && pending == 0 && ring.available() == 0) {
+            if (endRequested.get() && !filePlaying && pending == 0 &&
+                ring.available() == 0
+            ) {
                 val frames = written / 2
                 var drained = false
                 val waitFrom = SystemClock.elapsedRealtime()
@@ -569,6 +674,7 @@ class VoiceEngine(
         }
         holding.set(false)
         speaking.set(false)
+        filePlaying = false
         endRequested.set(false)
         captureThread?.let { t ->
             try {
@@ -596,6 +702,13 @@ class VoiceEngine(
         } catch (_: Throwable) {
         }
         ns = null
+        fileThread?.let { t ->
+            try {
+                t.join(300)
+            } catch (_: Throwable) {
+            }
+        }
+        fileThread = null
         feedThread?.let { t ->
             try {
                 t.join(300)
