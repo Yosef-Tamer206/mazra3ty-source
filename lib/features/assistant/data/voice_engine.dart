@@ -45,6 +45,16 @@ class VoiceEngine {
     }
   }
 
+  /// A whole reply, in one piece, at the rate it was decoded at. Nothing is
+  /// buffered against a network here: the track is paced by the system.
+  Future<void> writeFile(Uint8List pcm, int rate) async {
+    try {
+      await _methods.invokeMethod('writeFile', {'bytes': pcm, 'rate': rate});
+    } catch (_) {
+      // A reply that cannot be played is not worth an error card.
+    }
+  }
+
   /// No more audio for this turn: what is queued plays out.
   Future<void> endTurn() async {
     try {
