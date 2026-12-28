@@ -3,6 +3,10 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+permissions:
+  # The APK is published as a release asset on this repo: the token needs to
+  # be allowed to write a release.
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -103,25 +107,35 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: ignore
           retention-days: 1
-      - name: Publish APK link
-        id: gofile
+      - name: Publish the release
+        # The repo is public, so the release asset is the download itself: no
+        # secret to paste, no link that expires, no third party in the middle.
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           APK=build/app/outputs/flutter-apk/app-release.apk
           test -s "$APK" || { echo "APK missing at $APK"; exit 1; }
-          SRV_JSON=$(curl -fsS https://api.gofile.io/servers)
-          SRV=$(printf '%s' "$SRV_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['servers'][0]['name'])")
-          test -n "$SRV" || { echo "no upload server returned"; exit 1; }
-          RESP=$(curl -fsS -F "file=@$APK" "https://$SRV.gofile.io/contents/uploadfile")
-          LINK=$(printf '%s' "$RESP" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['data']['downloadPage'])")
-          test -n "$LINK" || { echo "upload returned no link: $RESP"; exit 1; }
+          VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
+          test -n "$VERSION" || { echo "no version in pubspec.yaml"; exit 1; }
+          TAG="v$VERSION"
+          NAME="mazra3ty-$VERSION.apk"
+          # A rebuild of the same version replaces its release instead of failing.
+          gh release delete "$TAG" --yes --cleanup-tag > /dev/null 2>&1 || true
+          gh release create "$TAG" "$APK#$NAME" \
+            --title "مزرعتي $VERSION" \
+            --notes "نسخة $VERSION من تطبيق مزرعتي." \
+            --latest
+          LINK="https://github.com/${{ github.repository }}/releases/download/$TAG/$NAME"
           {
             echo "### APK ready"
             echo ""
             echo "$LINK"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "APK_LINK=$LINK" >> "$GITHUB_OUTPUT"
-          echo "APK download: $LINK"
+          echo "release: https://github.com/${{ github.repository }}/releases/tag/$TAG"
+          echo "apk: $LINK"
 
       - name: Upload the APK for the download page
         # The public bucket serves the stable object path the page links to.
@@ -167,7 +181,7 @@ jobs:
           fi
           mkdir -p site
           VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
-          python3 - "$VERSION" "$(date -u '+%Y-%m-%d')" "${{ steps.gofile.outputs.APK_LINK }}" <<'PY'
+          python3 - "$VERSION" "$(date -u '+%Y-%m-%d')" "${{ steps.release.outputs.APK_LINK }}" <<'PY'
           import json, sys
           version, day, apk = sys.argv[1], sys.argv[2], sys.argv[3]
           with open('site/version.json', 'w', encoding='utf-8') as f:
