@@ -148,6 +148,32 @@ Object voiceOf(Uint8List wav) => {
       ],
     };
 
+/// A 429 that names a daily allowance and how long it needs.
+http.Response spent() => http.Response(
+      jsonEncode({
+        'error': {
+          'code': 429,
+          'message': 'You exceeded your current quota',
+          'details': [
+            {
+              '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+              'violations': [
+                {
+                  'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier',
+                },
+              ],
+            },
+            {
+              '@type': 'type.googleapis.com/google.rpc.RetryInfo',
+              'retryDelay': '44255s',
+            },
+          ],
+        },
+      }),
+      429,
+      headers: _jsonHeaders,
+    );
+
 class Harness {
   Harness(this.fake);
 
@@ -248,6 +274,18 @@ void main() {
     expect(harness.client.ttsMode, '-');
     // Three models, then one more go at the first.
     expect(fake.calls.length, 4);
+  });
+
+  test('a daily limit says so instead of "try again"', () async {
+    final fake = _Fake((request) async => spent());
+    final harness = Harness(fake);
+    await harness.turn();
+
+    expect(harness.said, ['الحد اليومي خلص، جرّب بعد كام ساعة.']);
+    expect(harness.client.dailyLimit, isTrue);
+    expect(harness.client.lastNote, startsWith('ref 429 day'));
+    // Three models, and no pointless retry two seconds later.
+    expect(fake.calls.length, 3);
   });
 
   test('a refused voice still gets the words out', () async {
