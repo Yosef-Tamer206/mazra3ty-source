@@ -47,6 +47,14 @@ const List<String> _models = <String>[
   'gemini-3.1-flash-lite',
 ];
 
+/// True when every attempt failed to reach Google at all (status 0, no
+/// response). One answered request, of any status, makes this false.
+bool _noResponse(GeminiLiveClient client) {
+  final statuses =
+      client.refusals.keys.map((key) => key.split(' ').last).toSet();
+  return statuses.isNotEmpty && statuses.every((status) => status == '0');
+}
+
 void main() {
   // Informational: which models this key can actually reach today, with the
   // quota id Google names, so a 429 is read instead of guessed at.
@@ -143,6 +151,15 @@ void main() {
     // ignore: avoid_print
     print('LIVE voice tts=${client.ttsMode} bytes=${pcm?.length} '
         'refusals=${client.refusals}');
+    if (pcm == null && _noResponse(client)) {
+      // Nothing reached Google at all: that is the network, not this code.
+      // Skipped, and said out loud, so a green run is never read as a proof.
+      // ignore: avoid_print
+      print('LIVE_GATE_SKIPPED: no response from Google on the voice call '
+          '(transport failure), not the code. ${client.refusals}');
+      markTestSkipped('no response from Google: ${client.refusals}');
+      return;
+    }
     expect(pcm, isNotNull, reason: 'voice refused: ${client.refusals}');
     expect(client.ttsMode, 'gemini');
     expect(pcm!.length, greaterThan(16000), reason: 'a second of speech');
@@ -167,9 +184,20 @@ void main() {
         // ignore: avoid_print
         print('LIVE SKIPPED: free-tier quota is spent right now, not the code. '
             '${client.refusals}');
+        // ignore: avoid_print
+        print('LIVE_GATE_SKIPPED: free-tier quota is spent right now. '
+            '${client.refusals}');
         markTestSkipped('Free-tier quota exhausted: ${client.refusals}');
         return;
       }
+      if (_noResponse(client)) {
+        // ignore: avoid_print
+        print('LIVE_GATE_SKIPPED: no response from Google on the brain call '
+            '(transport failure), not the code. ${client.refusals}');
+        markTestSkipped('no response from Google: ${client.refusals}');
+        return;
+      }
+      // Anything Google actually answered, 4xx or 5xx, is still a failure.
       fail('brain refused: ${client.refusals}');
     }
 
