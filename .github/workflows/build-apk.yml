@@ -212,11 +212,24 @@ jobs:
           mkdir -p site
           VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
           python3 - "$VERSION" "$(date -u '+%Y-%m-%d')" "${{ steps.release.outputs.APK_LINK }}" <<'PY'
-          import json, sys
+          import json, re, sys
           version, day, apk = sys.argv[1], sys.argv[2], sys.argv[3]
           with open('site/version.json', 'w', encoding='utf-8') as f:
               json.dump({'version': version, 'date': day, 'apk': apk}, f, ensure_ascii=False)
           print('version.json:', version, day, apk)
+          # The button's own href is written from the same link, so a tap works
+          # before the script runs and the two can never disagree.
+          page = 'site/index.html'
+          html = open(page, encoding='utf-8').read()
+          html, found = re.subn(
+              r'(<a class="download" id="download"\s+href=")[^"]*(")',
+              lambda m: m.group(1) + apk + m.group(2),
+              html,
+          )
+          if found != 1:
+              raise SystemExit('download anchor found %d times in %s' % (found, page))
+          open(page, 'w', encoding='utf-8').write(html)
+          print('index.html href:', apk)
           PY
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-sa.json"
           npm install --global firebase-tools > /dev/null 2>&1
