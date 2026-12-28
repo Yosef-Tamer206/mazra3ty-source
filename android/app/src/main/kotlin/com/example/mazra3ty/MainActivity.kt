@@ -53,6 +53,14 @@ class MainActivity : FlutterActivity() {
                     if (data != null && data.isNotEmpty()) voice?.write(data)
                     result.success(true)
                 }
+                "writeFile" -> {
+                    val data = call.argument<ByteArray>("bytes")
+                    val rate = call.argument<Int>("rate") ?: 24000
+                    if (data != null && data.isNotEmpty()) {
+                        voice?.writeFile(data, rate)
+                    }
+                    result.success(true)
+                }
                 "endTurn" -> {
                     voice?.endTurn()
                     result.success(true)
