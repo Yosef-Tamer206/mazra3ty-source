@@ -62,12 +62,37 @@ jobs:
         run: |
           set -euo pipefail
           flutter test test/voice_client_test.dart
-          if [ -n "${GEMINI_API_KEY:-}" ]; then
-            flutter test test/voice_live_test.dart \
-              --dart-define=GEMINI_API_KEY="$GEMINI_API_KEY"
-          else
+          # A green run must never be read as "the real path was exercised"
+          # when it was not: every way this gate can be skipped is written to
+          # the run summary. Anything Google answers, 4xx or 5xx, still fails.
+          if [ -z "${GEMINI_API_KEY:-}" ]; then
             echo "No key secret in this run; the live test is skipped."
+            {
+              echo "### Live gate"
+              echo ""
+              echo "**Skipped** - no GEMINI_API_KEY secret in this run."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+          set +e
+          flutter test test/voice_live_test.dart \
+            --dart-define=GEMINI_API_KEY="$GEMINI_API_KEY" 2>&1 \
+            | tee "$RUNNER_TEMP/live.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -ne 0 ]; then
+            echo "The live gate failed; its log is above."
+            exit "$code"
+          fi
+          {
+            echo "### Live gate"
+            echo ""
+            if grep -q 'LIVE_GATE_SKIPPED' "$RUNNER_TEMP/live.log"; then
+              echo "**Skipped** - $(grep -m1 'LIVE_GATE_SKIPPED' "$RUNNER_TEMP/live.log" | sed 's/.*LIVE_GATE_SKIPPED: //')"
+            else
+              echo "Exercised against the real API: the voice spoke, and the brain heard it."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Write release signing config
         run: |
           mkdir -p "$RUNNER_TEMP/sign"
