@@ -142,6 +142,13 @@ class GeminiLiveClient {
   String brain = '-';
   int lastTurnMs = 0;
   int ttsMs = 0;
+  /// The turn, in parts: the first brain round (which carries the recording),
+  /// any later round, and how much audio went up in each.
+  int ask1Ms = 0;
+  int ask2Ms = 0;
+  int up1Kb = 0;
+  int up2Kb = 0;
+  int roundsUsed = 0;
   int lastSay = 0;
   int lastAudioBytes = 0;
   int turns = 0;
@@ -189,7 +196,7 @@ class GeminiLiveClient {
 {"heard": "كلامه زي ما سمعته", "say": "الرد اللي هيتقال له بصوت"}
 - heard: اللي هو قاله بالحرف، عربي مصري. لو مفيش كلام مفهوم سيبه فاضي.
 - say: ردك المختصر اللي هيتقرأ عليه بصوت عالي. جملة أو جملتين، عربي مصري بسيط، من غير رموز ولا إيموجي.
-- لو محتاج أداة: نادي الأداة الأول، وبعد ما ترجع النتيجة ابعت الـJSON.''';
+- لو محتاج أداة: نادي الأداة، وابعت معاها في نفس الرد جزء نص فيه JSON كمان فيه heard، وsay لو الأداة نجحت.''';
 
   String _instruction() {
     final buffer = StringBuffer(AssistantTools.systemInstruction)
@@ -291,6 +298,11 @@ class GeminiLiveClient {
   Future<void> _turn(Uint8List audio) async {
     _busy = true;
     final gen = ++_gen;
+    ask1Ms = 0;
+    ask2Ms = 0;
+    up1Kb = 0;
+    up2Kb = 0;
+    roundsUsed = 0;
     final watch = Stopwatch()..start();
     // Something is happening: the card says so instead of looking deaf.
     onState(LiveState.connecting, null);
@@ -404,7 +416,18 @@ class GeminiLiveClient {
       ],
     });
     for (var round = 0; round < 3; round++) {
+      final upKb = _audioKb(contents);
+      final watch = Stopwatch()..start();
       final parts = await _brain(contents);
+      final roundMs = watch.elapsedMilliseconds;
+      roundsUsed = round + 1;
+      if (round == 0) {
+        ask1Ms = roundMs;
+        up1Kb = upKb;
+      } else {
+        ask2Ms += roundMs;
+        up2Kb = upKb;
+      }
       if (parts == null) return null;
       final calls = <Map<String, dynamic>>[];
       final texts = <String>[];
@@ -418,7 +441,11 @@ class GeminiLiveClient {
         if (text is String && text.isNotEmpty) texts.add(text);
       }
       if (calls.isEmpty) return texts.join();
+      // The sentence the model wrote beside its call, if it wrote one.
+      final preview = _parse(texts.join('\n'));
       final responses = <Map<String, dynamic>>[];
+      var allOk = true;
+      final messages = <String>[];
       for (final call in calls) {
         final name = call['name']?.toString() ?? '';
         final rawArgs = call['args'];
@@ -435,14 +462,63 @@ class GeminiLiveClient {
             'message': 'الأداة وقعت: $error',
           };
         }
+        if (result['status'] != 'ok') allOk = false;
+        final message = result['message'];
+        if (message is String && message.trim().isNotEmpty) {
+          messages.add(message.trim());
+        }
         responses.add({
           'functionResponse': {'name': name, 'response': result},
         });
       }
+      // A write that succeeded and named its own confirmation needs no second
+      // round: the words spoken are the words the card shows, taken from the
+      // result itself, so nothing can claim something the write did not do.
+      if (allOk && messages.length == calls.length) {
+        return jsonEncode({'heard': preview.$1, 'say': messages.join(' ')});
+      }
       contents.add({'role': 'model', 'parts': parts});
       contents.add({'role': 'user', 'parts': responses});
+      // It has been heard. Sending the recording again would upload the same
+      // sentence twice and cost more than the answer itself.
+      _dropAudio(contents);
     }
     return null;
+  }
+
+  /// How much audio is still riding along in this conversation, in KB.
+  int _audioKb(List<Map<String, dynamic>> contents) {
+    var chars = 0;
+    for (final turn in contents) {
+      final parts = turn['parts'];
+      if (parts is! List) continue;
+      for (final part in parts) {
+        if (part is! Map) continue;
+        final inline = part['inlineData'];
+        if (inline is Map) {
+          final data = inline['data'];
+          if (data is String) chars += data.length;
+        }
+      }
+    }
+    return (chars / 1024).round();
+  }
+
+  /// The utterance is heard once. Later rounds keep the conversation and drop
+  /// the recording.
+  void _dropAudio(List<Map<String, dynamic>> contents) {
+    for (final turn in contents) {
+      final parts = turn['parts'];
+      if (parts is! List) continue;
+      for (var i = 0; i < parts.length; i++) {
+        final part = parts[i];
+        if (part is Map && part.containsKey('inlineData')) {
+          parts[i] = {
+            'text': '(رسالة صوتية من المستخدم، سمعتها في أول الرد)',
+          };
+        }
+      }
+    }
   }
 
   /// Every model in the chain gets a turn: a model at peak demand is not a
