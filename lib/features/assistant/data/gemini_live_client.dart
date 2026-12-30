@@ -60,6 +60,7 @@ class GeminiLiveClient {
     required this.onState,
     this.onInterrupted,
     this.onAudioFormat,
+    this.takeAudio,
     this.model = 'gemini-helium',
     this.socketFactory,
     http.Client? httpClient,
@@ -104,6 +105,8 @@ class GeminiLiveClient {
     Map<String, dynamic> args,
   ) onTool;
   final void Function(LiveState state, String? note) onState;
+  /// The compressed utterance the engine kept, if it managed to encode it.
+  final Future<Uint8List?> Function()? takeAudio;
 
   /// Kept for the screen: with nothing streaming, the reply is stopped by the
   /// engine's own barge-in, never by the server.
@@ -149,6 +152,9 @@ class GeminiLiveClient {
   int up1Kb = 0;
   int up2Kb = 0;
   int roundsUsed = 0;
+  /// How the utterance went up this turn: 'aac', 'wav', or 'wav' after Google
+  /// refused the container.
+  String audioMime = '-';
   int lastSay = 0;
   int lastAudioBytes = 0;
   int turns = 0;
@@ -289,9 +295,21 @@ class GeminiLiveClient {
     // A detector that never found a sentence boundary still must not swallow
     // what he said: seconds of real sound go up anyway.
     final stuck = bytes.length > 16000 * 2 * 4 && loud > 0.0015;
-    if ((speech < _minSpeechMs && !stuck) || bytes.isEmpty) return;
+    if ((speech < _minSpeechMs && !stuck) || bytes.isEmpty) {
+      // A room with no sentence in it: the compressed copy goes with it.
+      unawaited(_dropCompressed());
+      return;
+    }
     utts++;
     unawaited(_turn(Uint8List.fromList(bytes)));
+  }
+
+  Future<void> _dropCompressed() async {
+    try {
+      await takeAudio?.call();
+    } catch (_) {
+      // Nothing to drop.
+    }
   }
 
   /// Nothing is streamed up any more, so nothing keeps the line warm.
@@ -300,6 +318,12 @@ class GeminiLiveClient {
   void endAudio() {}
 
   Future<void> _turn(Uint8List audio) async {
+    Uint8List? compressed;
+    try {
+      compressed = await takeAudio?.call();
+    } catch (_) {
+      compressed = null;
+    }
     _busy = true;
     final gen = ++_gen;
     ask1Ms = 0;
@@ -311,7 +335,7 @@ class GeminiLiveClient {
     // Something is happening: the card says so instead of looking deaf.
     onState(LiveState.connecting, null);
     try {
-      final raw = await _ask(audio);
+      final raw = await _askAudio(compressed, _wav(audio));
       if (_disposed || gen != _gen) return;
       if (suppressTurn) {
         suppressTurn = false;
@@ -400,11 +424,27 @@ class GeminiLiveClient {
     }
   }
 
-  /// The audio of what he said goes up whole, and the answer comes back as
-  /// text. A tool call is answered here, then the same request runs again.
-  Future<String?> _ask(Uint8List pcm16k) => _askWav(_wav(pcm16k));
+  /// The utterance goes up compressed when the phone managed to encode it, and
+  /// as a WAV when it did not, or when Google refuses the container. A tool
+  /// call is answered here, then the same request runs again.
+  Future<String?> _askAudio(Uint8List? aac, Uint8List wav) async {
+    if (aac != null && aac.isNotEmpty) {
+      audioMime = 'aac';
+      final text = await _askBody(aac, 'audio/aac');
+      if (text != null) return text;
+      // A refusal of the container is worth one retry as a WAV; a network
+      // failure or a busy model is not.
+      if (_status != 400 && _status != 415) return null;
+      audioMime = 'wav';
+    } else {
+      audioMime = 'wav';
+    }
+    return _askBody(wav, 'audio/wav');
+  }
 
-  Future<String?> _askWav(Uint8List wav) async {
+  Future<String?> _askWav(Uint8List wav) => _askBody(wav, 'audio/wav');
+
+  Future<String?> _askBody(Uint8List bytes, String mime) async {
     final contents = <Map<String, dynamic>>[..._history];
     contents.add({
       'role': 'user',
@@ -413,8 +453,8 @@ class GeminiLiveClient {
           'inlineData': {
             // A container, not bare samples: generateContent documents
             // audio/wav, and a header costs forty-four bytes.
-            'mimeType': 'audio/wav',
-            'data': base64Encode(wav),
+            'mimeType': mime,
+            'data': base64Encode(bytes),
           },
         },
       ],
