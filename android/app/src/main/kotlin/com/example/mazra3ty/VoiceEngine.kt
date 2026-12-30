@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
@@ -416,7 +417,10 @@ class VoiceEngine(
             val format = MediaFormat.createAudioFormat(
                 MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1
             )
-            format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaFormat.AACOBJECT_LC)
+            format.setInteger(
+                MediaFormat.KEY_AAC_PROFILE,
+                MediaCodecInfo.CodecProfileLevel.AACObjectLC
+            )
             format.setInteger(MediaFormat.KEY_BIT_RATE, 32000)
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
             val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
