@@ -280,10 +280,12 @@ class VoiceEngine(
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            // The track holds a fraction of a second: enough to absorb how the
-            // feeder thread gets scheduled, small enough to stay on the fast
-            // path. The socket's jitter is absorbed by the ring behind it.
-            val trackBytes = max(minBuf * 2, deviceRate * 2 / 8) // ~125 ms
+            // A reply is played as a whole file, so the track is the only
+            // buffer between the writer and the speaker: it holds 400 ms, and
+            // a scheduling hiccup shorter than that cannot empty it. A buffer
+            // this size leaves the low-latency path, which is the point - that
+            // path's sliver is what he heard as a chop.
+            val trackBytes = max(minBuf * 2, deviceRate * 2 * 400 / 1000)
             bufferMs = trackBytes * 1000L / (deviceRate * 2L)
             val builder = AudioTrack.Builder()
                 .setAudioAttributes(
@@ -493,12 +495,28 @@ class VoiceEngine(
         } catch (_: Throwable) {
         }
         fileBaseHead = headOf(out)
+        // Fill before starting. A track that begins empty underruns on the
+        // first hiccup; one that begins with 200 ms in it does not.
+        val preroll = deviceRate * 2 * 200 / 1000
+        var offset = 0
+        while (offset < samples.size && offset < preroll) {
+            val count = min(preroll - offset, samples.size - offset)
+            val wrote = try {
+                out.write(samples, offset, count)
+            } catch (_: Throwable) {
+                -1
+            }
+            if (wrote <= 0) break
+            offset += wrote
+        }
         try {
             out.play()
         } catch (_: Throwable) {
         }
-        val block = 8192 // 4096 samples: about 85 ms at 48 kHz
-        var offset = 0
+        // Then 20 ms at a time: the write returns as soon as the track has
+        // room, so the buffer stays full instead of being handed a slab that
+        // leaves a gap behind it.
+        val block = deviceRate * 2 / 50
         while (offset < samples.size && running.get() && turnGen.get() == gen) {
             val count = min(block, samples.size - offset)
             val wrote = try {
