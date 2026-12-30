@@ -513,7 +513,9 @@ class GeminiLiveClient {
       for (var i = 0; i < parts.length; i++) {
         final part = parts[i];
         if (part is Map && part.containsKey('inlineData')) {
-          parts[i] = {
+          // Typed: the list it belongs to is List<Map<String, dynamic>>, and a
+          // plain literal is a Map<String, String>, which it would refuse.
+          parts[i] = <String, dynamic>{
             'text': '(رسالة صوتية من المستخدم، سمعتها في أول الرد)',
           };
         }
