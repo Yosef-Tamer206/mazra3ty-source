@@ -205,6 +205,7 @@ class _AssistantScreenState extends State<AssistantScreen>
       },
       onTool: _runTool,
       onState: _onLiveState,
+      takeAudio: () => _voice.takeAudio(),
     );
     _client = client;
     return client;
@@ -1104,7 +1105,9 @@ class _AssistantScreenState extends State<AssistantScreen>
         'underruns ${stats['underruns']} · drops ${stats['drops']} · '
         'buf ${stats['bufferMs']}ms · lead ${stats['leadMs']}ms · '
         'mic ${stats['mic']} / held ${stats['held']} / up ${stats['sent']} / '
-        'barge ${stats['barge']} / drain ${stats['tailMs']}ms · '
+        'barge off / drain ${stats['tailMs']}ms · '
+        'au ${_client?.audioMime ?? '-'} ${stats['aac']} · '
+        'dry ${stats['dry']} · '
         'rec ${stats['rec']}/${stats['recording']} first ${stats['first']}ms '
         'rd ${stats['readErr']} ${stats['recErr']} · '
         'dev ${stats['devRate']}Hz · wav ${stats['wavRate']}/'
