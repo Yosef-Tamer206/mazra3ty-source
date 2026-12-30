@@ -55,6 +55,18 @@ class VoiceEngine {
     }
   }
 
+  /// The utterance just spoken, compressed, and the buffer starts again.
+  /// Null means the phone could not encode it and the caller sends the WAV.
+  Future<Uint8List?> takeAudio() async {
+    try {
+      final raw = await _methods.invokeMethod('takeAudio');
+      if (raw is Uint8List && raw.isNotEmpty) return raw;
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// No more audio for this turn: what is queued plays out.
   Future<void> endTurn() async {
     try {
