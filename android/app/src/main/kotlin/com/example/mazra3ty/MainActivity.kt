@@ -61,6 +61,7 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(true)
                 }
+                "takeAudio" -> result.success(voice?.takeAudio())
                 "endTurn" -> {
                     voice?.endTurn()
                     result.success(true)
