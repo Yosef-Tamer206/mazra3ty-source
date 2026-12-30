@@ -167,6 +167,37 @@ jobs:
           echo "release: https://github.com/${{ github.repository }}/releases/tag/$TAG"
           echo "apk: $LINK"
 
+      - name: Mirror the APK on gofile
+        # He asked for a gofile link by name: the release page is awkward on a
+        # phone. Same APK, uploaded anonymously, and the link goes into the run
+        # summary so every build message can carry it next to the release link.
+        # A gofile outage must never cost him the build, so this step is
+        # allowed to fail on its own.
+        continue-on-error: true
+        id: mirror
+        run: |
+          set -euo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$APK" || { echo "APK missing at $APK"; exit 1; }
+          VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
+          SERVER=$(curl -sS --max-time 30 https://api.gofile.io/servers \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["servers"][0]["name"])')
+          test -n "$SERVER" || { echo "no gofile server answered"; exit 1; }
+          echo "gofile server: $SERVER"
+          RESP=$(curl -sS --max-time 300 \
+            -F "file=@$APK;filename=mazra3ty-$VERSION.apk" \
+            "https://$SERVER.gofile.io/contents/uploadfile")
+          LINK=$(echo "$RESP" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["downloadPage"])')
+          test -n "$LINK" || { echo "gofile returned no page: $RESP"; exit 1; }
+          {
+            echo "### gofile mirror"
+            echo ""
+            echo "$LINK"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "GOFILE_LINK=$LINK" >> "$GITHUB_OUTPUT"
+          echo "mirror: $LINK"
+
       - name: Upload the APK for the download page
         # The public bucket serves the stable object path the page links to.
         # Needs the service key secret; without it this step is skipped.
