@@ -6,12 +6,15 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -39,6 +42,8 @@ class VoiceEngine(
 ) {
     private val running = AtomicBoolean(false)
     private val speaking = AtomicBoolean(false)
+    private val capturePaused = AtomicBoolean(false)
+    @Volatile private var lastLevelValue = 0.0
     private val holding = AtomicBoolean(false)
     private val endRequested = AtomicBoolean(false)
 
@@ -69,7 +74,6 @@ class VoiceEngine(
     private val micFrames = AtomicInteger(0)
     private val micHeld = AtomicInteger(0)
     private val micSent = AtomicInteger(0)
-    private val bargeIns = AtomicInteger(0)
 
     private val chunks = AtomicInteger(0)
     private val drops = AtomicInteger(0)
@@ -89,16 +93,23 @@ class VoiceEngine(
     // fixed number: the echo canceller makes his voice quieter than the echo
     // was, so a fixed bar would never be cleared.
     @Volatile private var noiseFloor = 0.0
-    @Volatile private var bargeLevel = 0.0
     @Volatile private var lastThr = 0.0
     @Volatile private var calibrating = false
     private var calibrateFrom = 0L
     @Volatile private var endRequestedAt = 0L
-    private var bargeHits = 0
     private var lastLevel = 0L
     @Volatile private var recErr: String = ""
     @Volatile private var firstFrameAt = 0L
     @Volatile private var readErrors = 0
+    // The utterance goes up compressed. A minute of 16 kHz PCM is 1.9 MB and
+    // the upload, not the model, was most of the wait: AAC at 32 kbps is a
+    // twentieth of the size, and the model takes it.
+    private var encoder: MediaCodec? = null
+    private val aacOut = ByteArrayOutputStream()
+    private val aacLock = Any()
+    @Volatile private var aacOk = false
+    @Volatile private var aacLast = 0
+    @Volatile private var dryCount = 0
     @Volatile private var startedAt = 0L
     @Volatile private var fileBytes = 0
     @Volatile private var fileRate = 0
@@ -115,7 +126,7 @@ class VoiceEngine(
         "mic" to micFrames.get(),
         "held" to micHeld.get(),
         "sent" to micSent.get(),
-        "barge" to bargeIns.get(),
+        "barge" to 0,
         "chunks" to chunks.get(),
         "drops" to drops.get(),
         "gapsOver40" to gapsOver40.get(),
@@ -126,7 +137,7 @@ class VoiceEngine(
         "tailMs" to tailMs,
         "devRate" to deviceRate,
         "mode" to audioMode(),
-        "lvl" to (bargeLevel * 100).toInt(),
+        "lvl" to (lastLevelValue * 100).toInt(),
         "thr" to (lastThr * 100).toInt(),
         "speaking" to speaking.get(),
         "holding" to holding.get(),
@@ -151,7 +162,12 @@ class VoiceEngine(
         // the line instead of being guessed at by ear.
         "wavRate" to fileRate,
         "trackRate" to deviceRate,
-        "file" to fileBytes
+        "file" to fileBytes,
+        "aac" to aacLast,
+        "aacOn" to aacOk,
+        // Underruns that happened while our own writer was feeding the track,
+        // so a flush or a barge-in is not counted against the playback.
+        "dry" to dryCount
     )
 
     private fun underruns(): Long {
@@ -184,11 +200,11 @@ class VoiceEngine(
         running.set(true)
         speaking.set(false)
         filePlaying = false
+        capturePaused.set(false)
         endRequested.set(false)
         micFrames.set(0)
         micHeld.set(0)
         micSent.set(0)
-        bargeIns.set(0)
         chunks.set(0)
         drops.set(0)
         gapsOver40.set(0)
@@ -203,6 +219,7 @@ class VoiceEngine(
         readErrors = 0
         startedAt = SystemClock.elapsedRealtime()
         val micOk = openMic()
+        if (micOk) startEncoder(micRate)
         val outOk = openTrack()
         if (!micOk || !outOk) {
             stop()
@@ -330,13 +347,19 @@ class VoiceEngine(
         val frameBytes = micRate * 2 / 50 // 20 ms
         val buf = ByteArray(frameBytes)
         while (running.get()) {
+            if (capturePaused.get()) {
+                // The reply owns the audio path while it plays.
+                Thread.sleep(20)
+                continue
+            }
             val read = try {
                 rec.read(buf, 0, buf.size)
             } catch (_: Throwable) {
                 -1
             }
             if (read <= 0) {
-                readErrors++
+                // A stopped microphone is not a read error.
+                if (!capturePaused.get()) readErrors++
                 Thread.sleep(5)
                 continue
             }
@@ -352,54 +375,131 @@ class VoiceEngine(
                 lastLevel = now
                 emit(mapOf("type" to "level", "value" to level))
             }
+            lastLevelValue = level
             if (holding.get()) {
                 micHeld.incrementAndGet()
                 continue
             }
             if (speaking.get()) {
-                // The gate holds this frame either way; the detector runs on
-                // the same buffer, before anything is dropped, so it can never
-                // be starved of the frame that would have taken the turn.
-                bargeLevel = level
-                if (calibrating) {
-                    if (noiseFloor == 0.0 || level < noiseFloor) noiseFloor = level
-                    lastThr = max(noiseFloor * 2.5, noiseFloor + 0.02)
-                    if (now - calibrateFrom > 400) calibrating = false
-                    micHeld.incrementAndGet()
-                    continue
-                }
-                // The floor follows the quiet parts of the room quickly and the
-                // loud parts slowly, so his voice stands out even under the
-                // speaker's own sound.
-                if (level < noiseFloor) {
-                    noiseFloor = level
-                } else {
-                    noiseFloor += (level - noiseFloor) * 0.02
-                }
-                val threshold = max(noiseFloor * 2.5, noiseFloor + 0.02)
-                lastThr = threshold
+                // A reply plays to its end. He asked for this: talking over the
+                // answer used to cut it, and a cut answer is worse than waiting.
+                // Nothing he says here reaches the model or stops the speaker;
+                // the microphone is closed until the reply has finished.
                 micHeld.incrementAndGet()
-                if (level > threshold && level > 0.02) {
-                    bargeHits++
-                    if (bargeHits >= 3) {
-                        bargeHits = 0
-                        // He took the turn: the reply stops here, and this very
-                        // frame is the first thing the model hears.
-                        stopTurn(false)
-                        bargeIns.incrementAndGet()
-                        emit(mapOf("type" to "barge"))
-                        micSent.incrementAndGet()
-                        emit(mapOf("type" to "mic", "bytes" to frame))
-                    }
-                } else {
-                    bargeHits = 0
-                }
                 continue
             }
-            bargeHits = 0
             micSent.incrementAndGet()
+            encode(frame)
             emit(mapOf("type" to "mic", "bytes" to frame))
         }
+    }
+
+    /// Close the microphone while the reply plays, and open it again after.
+    private fun pauseCapture() {
+        if (!capturePaused.compareAndSet(false, true)) return
+        try {
+            record?.stop()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun resumeCapture() {
+        if (!capturePaused.compareAndSet(true, false)) return
+        try {
+            record?.startRecording()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun startEncoder(rate: Int) {
+        try {
+            val format = MediaFormat.createAudioFormat(
+                MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1
+            )
+            format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaFormat.AACOBJECT_LC)
+            format.setInteger(MediaFormat.KEY_BIT_RATE, 32000)
+            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
+            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+            encoder = codec
+            aacOk = true
+        } catch (_: Throwable) {
+            encoder = null
+            aacOk = false
+        }
+    }
+
+    private fun encode(frame: ByteArray) {
+        val codec = encoder ?: return
+        try {
+            val index = codec.dequeueInputBuffer(0)
+            if (index >= 0) {
+                val input = codec.getInputBuffer(index) ?: return
+                input.clear()
+                input.put(frame)
+                codec.queueInputBuffer(index, 0, frame.size, 0, 0)
+            }
+            val info = MediaCodec.BufferInfo()
+            while (true) {
+                val out = codec.dequeueOutputBuffer(info, 0)
+                if (out < 0) break
+                val buffer = codec.getOutputBuffer(out)
+                if (buffer != null && info.size > 0) {
+                    val payload = ByteArray(info.size)
+                    buffer.position(info.offset)
+                    buffer.get(payload, 0, info.size)
+                    synchronized(aacLock) {
+                        adtsHeader(payload.size)
+                        aacOut.write(payload)
+                    }
+                }
+                codec.releaseOutputBuffer(out, false)
+            }
+        } catch (_: Throwable) {
+            aacOk = false
+        }
+    }
+
+    /// One ADTS frame header, so the bytes are a plain AAC file the API takes.
+    private fun adtsHeader(payload: Int) {
+        val len = payload + 7
+        val freq = when (micRate) {
+            8000 -> 11
+            11025 -> 10
+            12000 -> 9
+            16000 -> 8
+            22050 -> 7
+            24000 -> 6
+            32000 -> 5
+            44100 -> 4
+            48000 -> 3
+            else -> 8
+        }
+        aacOut.write(0xFF)
+        aacOut.write(0xF1)
+        aacOut.write((1 shl 6) or (freq shl 2) or (1 shr 2))
+        aacOut.write(((1 and 3) shl 6) or ((len shr 11) and 0x03))
+        aacOut.write((len shr 3) and 0xFF)
+        aacOut.write(((len and 0x07) shl 5) or 0x1F)
+        aacOut.write(0xFC)
+    }
+
+    /// The utterance just spoken, compressed, and the buffer starts again.
+    fun takeAudio(): ByteArray? {
+        if (!aacOk) return null
+        synchronized(aacLock) {
+            if (aacOut.size() == 0) return null
+            val bytes = aacOut.toByteArray()
+            aacOut.reset()
+            aacLast = bytes.size
+            return bytes
+        }
+    }
+
+    /// Drop what was captured but never sent: a room with no sentence in it.
+    fun resetAudio() {
+        synchronized(aacLock) { aacOut.reset() }
     }
 
     private fun rms(pcm: ByteArray): Double {
@@ -441,7 +541,6 @@ class VoiceEngine(
             lastThr = 0.0
             calibrating = true
             calibrateFrom = now
-            bargeHits = 0
             tailMs = 0
         }
         val resampled = resample(pcm, modelRate, deviceRate)
@@ -471,9 +570,9 @@ class VoiceEngine(
             lastThr = 0.0
             calibrating = true
             calibrateFrom = now
-            bargeHits = 0
             tailMs = 0
         }
+        pauseCapture()
         val gen = turnGen.get()
         filePlaying = true
         // Resampling a megabyte on the caller's thread is a visible stall: the
@@ -495,6 +594,11 @@ class VoiceEngine(
         } catch (_: Throwable) {
         }
         fileBaseHead = headOf(out)
+        val dryFrom = try {
+            out.underrunCount
+        } catch (_: Throwable) {
+            0
+        }
         // Fill before starting. A track that begins empty underruns on the
         // first hiccup; one that begins with 200 ms in it does not.
         val preroll = deviceRate * 2 * 200 / 1000
@@ -546,6 +650,12 @@ class VoiceEngine(
             0L
         }
         filePlaying = false
+        resumeCapture()
+        try {
+            val dry = out.underrunCount - dryFrom
+            if (dry > 0) dryCount += dry
+        } catch (_: Throwable) {
+        }
         if (turnGen.get() == gen && speaking.getAndSet(false)) {
             endRequested.set(false)
             emit(mapOf("type" to "turnEnd", "stats" to stats(), "cut" to !drained))
@@ -561,14 +671,17 @@ class VoiceEngine(
     /** Cut the reply now. */
     fun stopTurn(notify: Boolean = true) {
         filePlaying = false
+        resumeCapture()
         ring.clear()
         endRequested.set(false)
         endRequestedAt = 0L
         turnGen.incrementAndGet()
         try {
+            // Paused and emptied, not playing again: a track that plays with
+            // nothing in it underruns the moment it starts, and the next reply
+            // fills it before it plays.
             track?.pause()
             track?.flush()
-            track?.play()
         } catch (_: Throwable) {
         }
         if (speaking.getAndSet(false) && notify) {
@@ -727,6 +840,14 @@ class VoiceEngine(
             }
         }
         fileThread = null
+        try {
+            encoder?.stop()
+            encoder?.release()
+        } catch (_: Throwable) {
+        }
+        encoder = null
+        aacOk = false
+        synchronized(aacLock) { aacOut.reset() }
         feedThread?.let { t ->
             try {
                 t.join(300)
