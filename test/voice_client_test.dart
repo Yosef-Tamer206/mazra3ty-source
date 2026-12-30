@@ -433,7 +433,10 @@ void main() {
     });
     await harness.turn();
 
-    expect(brainCalls, 2, reason: 'the failure must be explained by the model');
+    expect(brainCalls, 2,
+        reason: 'the failure must be explained by the model; '
+            'tools=$tools note=${harness.client.lastNote} '
+            'err=${harness.client.lastError} drops=${harness.client.netDrops}');
     expect(harness.said.single, contains('مش لاقي'));
     final second = fake.calls.where((call) => !isVoice(call)).last;
     expect(second.body, contains('functionResponse'));
