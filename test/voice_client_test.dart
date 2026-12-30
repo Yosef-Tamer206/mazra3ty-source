@@ -175,9 +175,10 @@ http.Response spent() => http.Response(
     );
 
 class Harness {
-  Harness(this.fake);
+  Harness(this.fake, {this.toolResult = const {'status': 'ok', 'message': 'تم'}});
 
   final _Fake fake;
+  final Map<String, dynamic> toolResult;
   final List<String> heard = <String>[];
   final List<String> said = <String>[];
   final List<Uint8List> audio = <Uint8List>[];
@@ -192,7 +193,7 @@ class Harness {
     onReply: said.add,
     onTool: (name, args) async {
       tools.add(name);
-      return <String, dynamic>{'status': 'ok', 'message': 'تم'};
+      return Map<String, dynamic>.from(toolResult);
     },
     onState: (state, note) => states.add(state),
   );
@@ -359,7 +360,49 @@ void main() {
     expect(harness.client.framesSeen, greaterThan(100));
   });
 
-  test('a tool call is run, and the answer follows it', () async {
+  test('a tool call that succeeds is said in the tool own words, one round',
+      () async {
+    var brainCalls = 0;
+    final fake = _Fake((request) async {
+      if (isVoice(request)) return ok(voiceOf(wavOf(Uint8List(1600))));
+      brainCalls++;
+      if (brainCalls == 1) {
+        return ok({
+          'candidates': [
+            {
+              'content': {
+                'parts': [
+                  {'text': '{"heard":"ضيف ٢٠ كيلو لأحمد"}'},
+                  {
+                    'functionCall': {
+                      'name': 'add_weight',
+                      'args': {'trader': 'أحمد', 'cages': 3, 'weight_kg': 20},
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
+      return ok(brainSays('ماكانش المفروض يتسأل تاني'));
+    });
+    final harness = Harness(fake);
+    await harness.turn();
+
+    expect(harness.tools, ['add_weight']);
+    // What he hears is the tool's own message: the same words the card shows.
+    expect(harness.said.single, 'تم');
+    expect(harness.heard.single, 'ضيف ٢٠ كيلو لأحمد');
+    // One round, and the recording went up once.
+    expect(brainCalls, 1, reason: 'a second round ran');
+    expect(harness.client.roundsUsed, 1);
+    expect(harness.client.up1Kb, greaterThan(0));
+    expect(harness.client.up2Kb, 0);
+  });
+
+  test('a tool that fails asks the model again, without the recording',
+      () async {
     var brainCalls = 0;
     final fake = _Fake((request) async {
       if (isVoice(request)) return ok(voiceOf(wavOf(Uint8List(1600))));
@@ -382,15 +425,22 @@ void main() {
           ],
         });
       }
-      return ok(brainSays('تم · ٣ أقفاص · ٢٠ كيلو لأحمد'));
+      return ok(brainSays('مش لاقي أحمد، قولي اسمه إيه'));
     });
-    final harness = Harness(fake);
+    final harness = Harness(fake, toolResult: const {
+      'status': 'error',
+      'message': 'مش لاقي التاجر',
+    });
     await harness.turn();
 
-    expect(harness.tools, ['add_weight']);
-    expect(harness.said.single, contains('أحمد'));
+    expect(brainCalls, 2, reason: 'the failure must be explained by the model');
+    expect(harness.said.single, contains('مش لاقي'));
     final second = fake.calls.where((call) => !isVoice(call)).last;
     expect(second.body, contains('functionResponse'));
+    // The recording is not uploaded a second time.
+    expect(second.body, isNot(contains('inlineData')));
+    expect(harness.client.up2Kb, 0);
+    expect(harness.client.roundsUsed, 2);
   });
 
   test('a WAV with an extra chunk before the samples is read correctly', () async {
