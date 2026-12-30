@@ -196,7 +196,11 @@ class GeminiLiveClient {
 {"heard": "كلامه زي ما سمعته", "say": "الرد اللي هيتقال له بصوت"}
 - heard: اللي هو قاله بالحرف، عربي مصري. لو مفيش كلام مفهوم سيبه فاضي.
 - say: ردك المختصر اللي هيتقرأ عليه بصوت عالي. جملة أو جملتين، عربي مصري بسيط، من غير رموز ولا إيموجي.
-- لو محتاج أداة: نادي الأداة، وابعت معاها في نفس الرد جزء نص فيه JSON كمان فيه heard، وsay لو الأداة نجحت.''';
+- لو محتاج أداة: نادي الأداة، وابعت معاها في نفس الرد جزء نص فيه JSON كمان، فيه heard (اللي هو قاله بالحرف) وsay لو الأداة نجحت. الـJSON ده هو اللي بيخلي الرد يطلع بسرعة، فمتنسهوش.
+مثال رد فيه أداة:
+{"heard": "ضيف عشرة كيلو لأحمد", "say": "تمام"}
+
+- كل أداة بتناديها، لازم معاها جزء النص اللي فيه heard.''';
 
   String _instruction() {
     final buffer = StringBuffer(AssistantTools.systemInstruction)
@@ -481,7 +485,7 @@ class GeminiLiveClient {
       contents.add({'role': 'user', 'parts': responses});
       // It has been heard. Sending the recording again would upload the same
       // sentence twice and cost more than the answer itself.
-      _dropAudio(contents);
+      _dropAudio(contents, preview.$1);
     }
     return null;
   }
@@ -506,7 +510,7 @@ class GeminiLiveClient {
 
   /// The utterance is heard once. Later rounds keep the conversation and drop
   /// the recording.
-  void _dropAudio(List<Map<String, dynamic>> contents) {
+  void _dropAudio(List<Map<String, dynamic>> contents, String heard) {
     for (final turn in contents) {
       final parts = turn['parts'];
       if (parts is! List) continue;
@@ -522,7 +526,11 @@ class GeminiLiveClient {
         for (final part in parts)
           if (part is Map && part.containsKey('inlineData'))
             <String, dynamic>{
-              'text': '(رسالة صوتية من المستخدم، سمعتها في أول الرد)',
+              // His words travel with it when the model wrote them down, so a
+              // later round still knows what he said without the recording.
+              'text': heard.isEmpty
+                  ? '(رسالة صوتية من المستخدم، سمعتها في أول الرد)'
+                  : '(قال بالصوت: "$heard")',
             }
           else if (part is Map)
             Map<String, dynamic>.from(part),
