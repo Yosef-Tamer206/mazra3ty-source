@@ -510,16 +510,23 @@ class GeminiLiveClient {
     for (final turn in contents) {
       final parts = turn['parts'];
       if (parts is! List) continue;
-      for (var i = 0; i < parts.length; i++) {
-        final part = parts[i];
-        if (part is Map && part.containsKey('inlineData')) {
-          // Typed: the list it belongs to is List<Map<String, dynamic>>, and a
-          // plain literal is a Map<String, String>, which it would refuse.
-          parts[i] = <String, dynamic>{
-            'text': '(رسالة صوتية من المستخدم، سمعتها في أول الرد)',
-          };
-        }
+      var audio = false;
+      for (final part in parts) {
+        if (part is Map && part.containsKey('inlineData')) audio = true;
       }
+      if (!audio) continue;
+      // A new list, not an element assignment: the list behind this part was
+      // inferred as List<Map<String, Object>>, and it refuses a part written as
+      // a Map<String, dynamic>. Replacing the whole value sidesteps that.
+      turn['parts'] = <Map<String, dynamic>>[
+        for (final part in parts)
+          if (part is Map && part.containsKey('inlineData'))
+            <String, dynamic>{
+              'text': '(رسالة صوتية من المستخدم، سمعتها في أول الرد)',
+            }
+          else if (part is Map)
+            Map<String, dynamic>.from(part),
+      ];
     }
   }
 
