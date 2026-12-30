@@ -141,7 +141,10 @@ void main() {
       onReply: said.add,
       onTool: (name, args) async {
         tools.add(name);
-        return <String, dynamic>{'status': 'ok', 'message': 'تم'};
+        return <String, dynamic>{
+          'status': 'ok',
+          'message': 'تم إضافة الوزن لأحمد بنجاح.',
+        };
       },
       onState: (state, note) {},
     );
@@ -213,7 +216,23 @@ void main() {
     // ignore: avoid_print
     print('LIVE heard=${decoded['heard']}');
     // ignore: avoid_print
-    print('LIVE say=${decoded['say']} tools=$tools');
+    print('LIVE say=${decoded['say']} tools=$tools '
+        'rounds=${client.roundsUsed} up=${client.up1Kb}/${client.up2Kb}KB '
+        'ask=${client.ask1Ms}/${client.ask2Ms}ms');
+
+    // The tool turn must cost one round, with the recording sent once, and the
+    // sentence he hears must be the tool's own message - the words the card
+    // shows. A regression here is what makes the answer slow again.
+    expect(tools, contains('add_weight'),
+        reason: 'the model did not call the tool');
+    expect(client.roundsUsed, 1,
+        reason: 'the tool turn took ${client.roundsUsed} rounds');
+    expect(client.up2Kb, 0,
+        reason: 'round two still carried ${client.up2Kb} KB of audio');
+    expect(client.ask2Ms, 0, reason: 'round two ran: ${client.ask2Ms} ms');
+    expect(client.up1Kb, greaterThan(0), reason: 'the recording never went up');
+    expect((decoded['say'] as String).trim(), 'تم إضافة الوزن لأحمد بنجاح.',
+        reason: 'the spoken words must be the tool message');
     expect(said, isEmpty, reason: 'the single-turn hooks do not speak');
   }, timeout: const Timeout(Duration(minutes: 6)));
 }
